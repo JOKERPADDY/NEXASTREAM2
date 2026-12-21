@@ -1,8 +1,8 @@
 {
-  "versionCode": 24,
-  "versionName": "1.0.23",
-  "apkUrl": "https://github.com/JOKERPADDY/NEXASTREAM2/releases/download/v1.0.23/app-debug.apk",
-  "r2ApkUrl": "https://dl.nexastream.app/releases/v1.0.23/nexastream-v1.0.23.apk",
+  "versionCode": 26,
+  "versionName": "1.0.25",
+  "apkUrl": "https://github.com/JOKERPADDY/NEXASTREAM2/releases/download/v1.0.25/app-debug.apk",
+  "r2ApkUrl": "https://dl.nexastream.app/releases/v1.0.25/nexastream-v1.0.25.apk",
   "websiteUrl": "https://nexastream-73801.web.app",
   "apkSize": "54.81 MB",
   "apkSizeBytes": 57470935,
@@ -10,7 +10,7 @@
   "minSdk": "Android 6.0 (API 23+)",
   "targetSdk": "Android 15 (API 35)",
   "releaseDate": "March 2026",
-  "changelog": "1. Performance & Stability Improvements: Updated backends for STREAMS provider and Live Sports resolver.\n2. In-App Updates & Delivery: Upgraded build target to v1.0.23.\n3. Bug Fixes & General Enhancements.\n\n🌐 Or download through our website: https://nexastream-73801.web.app\n💬 Join our Telegram: https://t.me/NEXASTREAM2",
+  "changelog": "1. Performance & Stability Improvements: Updated backends for STREAMS provider and Live Sports resolver.\n2. In-App Updates & Delivery: Upgraded build target to v1.0.25.\n3. Bug Fixes & General Enhancements.\n\n🌐 Or download through our website: https://nexastream-73801.web.app\n💬 Join our Telegram: https://t.me/NEXASTREAM2",
   "forceUpdate": false,
   "supportTelegramUrl": "https://t.me/NEXASTREAM2"
 }
