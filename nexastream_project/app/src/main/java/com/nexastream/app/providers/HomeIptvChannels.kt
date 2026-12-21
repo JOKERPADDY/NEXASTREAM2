@@ -88,4 +88,13 @@ object HomeIptvChannels {
             }
         }
     }
+
+    fun getSportsTvShows(): List<TvShow> = listOf(
+        "Sky Sports",
+        "TNT Sports",
+        "Eurosport",
+        "Match!",
+        "Bein Sports",
+        "US Sports",
+    ).flatMap(::getTvShows).distinctBy { it.id }
 }

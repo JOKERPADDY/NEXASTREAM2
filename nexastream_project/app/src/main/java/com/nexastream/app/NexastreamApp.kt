@@ -85,6 +85,15 @@ class NexastreamApp : Application() {
         val threshold = if (isTv) 10L else 50L
 
         applicationScope.launch(Dispatchers.IO) {
+            // Creative Ultra-Fast Startup Optimization (<2 seconds):
+            // 1. Immediately pre-load disk cache into RAM memory cache before UI inflates
+            try {
+                val currentProv = UserPreferences.currentProvider
+                com.nexastream.app.utils.HomeCacheStore.read(appContext, currentProv)
+            } catch (e: Exception) {
+                Log.w("NexastreamApp", "Cache pre-warm skipped", e)
+            }
+
             try {
                 com.nexastream.app.providers.genga.LocalGengaServer.getInstance(appContext, 3001)
             } catch (e: Exception) {
@@ -92,19 +101,6 @@ class NexastreamApp : Application() {
             }
             AppDatabase.setup(appContext)
             
-            // Pre-fetch Home categories instantly on app launch so TMDb cards load immediately
-            launch {
-                try {
-                    val categories = com.nexastream.app.providers.NexaHomeProvider.getHome()
-                    if (categories.isNotEmpty()) {
-                        com.nexastream.app.utils.HomeCacheStore.write(appContext, com.nexastream.app.providers.NexaHomeProvider, categories)
-                        Log.d("NexastreamApp", "Home categories pre-fetched and cached successfully on startup")
-                    }
-                } catch (e: Exception) {
-                    Log.e("NexastreamApp", "Failed to pre-fetch home categories", e)
-                }
-            }
-
             val downloadManager = appDownloadManagerProvider.get()
             Log.d("NexastreamApp", "DownloadManager initialized: ${downloadManager.hashCode()}")
             downloadManager.recoverDownloads()

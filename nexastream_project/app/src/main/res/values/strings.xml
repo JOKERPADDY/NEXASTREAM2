@@ -4,6 +4,8 @@
 
     <string name="loading_error_title">An error occurred</string>
     <string name="loading_error_retry">Retry</string>
+    <string name="home_loading_message">Loading your home…</string>
+    <string name="home_loading_error_message">Home content could not load. Check your connection and retry.</string>
     <string name="short_tv_title">Short TV</string>
     <string name="short_tv_poster_description">Short drama poster</string>
     <string name="short_tv_like">Like</string>
@@ -611,7 +613,7 @@
     <string name="clear_all">Clear All</string>
 
     <string name="family_mode">Family Mode</string>
-    <string name="family_mode_tips">Hide mature content from all providers</string>
+    <string name="family_mode_tips">This helps hide potentially mature videos. No filter is 100% accurate.</string>
 
     <string name="settings_category_profiles">Profiles</string>
     <string name="settings_profile_title">Current Profile</string>

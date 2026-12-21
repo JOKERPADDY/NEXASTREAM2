@@ -1,5 +1,6 @@
 package com.nexastream.app.adapters.viewholders
 
+import android.view.animation.AnimationUtils
 import android.widget.TextView
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
@@ -64,6 +65,11 @@ class SportMatchViewHolder(
             root.setOnClickListener {
                 openMatch(it, processedMatch)
             }
+            root.setOnFocusChangeListener { _, hasFocus ->
+                val animation = if (hasFocus) AnimationUtils.loadAnimation(root.context, R.anim.zoom_in) else AnimationUtils.loadAnimation(root.context, R.anim.zoom_out)
+                root.startAnimation(animation)
+                animation.fillAfter = true
+            }
             tvMatchLeague.text = processedMatch.league
             tvHomeTeam.text = processedMatch.homeTeam
             tvAwayTeam.text = processedMatch.awayTeam
@@ -74,8 +80,8 @@ class SportMatchViewHolder(
             setupReminder(ivMatchNotify, processedMatch, processedMatch.status)
 
             ivMatchPoster.loadSportMatchPoster(processedMatch) {
-                placeholder(R.drawable.glide_fallback_cover)
-                error(R.drawable.glide_fallback_cover)
+                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.ic_launcher_foreground)
             }
         }
     }

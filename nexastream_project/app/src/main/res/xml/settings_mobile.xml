@@ -74,6 +74,13 @@
                 android:title="@string/settings_parental_unlock_title"
                 android:summary="@string/settings_parental_unlock_summary"
                 app:iconSpaceReserved="false" />
+
+            <SwitchPreferenceCompat
+                android:key="FAMILY_MODE"
+                android:title="@string/family_mode"
+                android:summary="@string/family_mode_tips"
+                android:defaultValue="true"
+                app:iconSpaceReserved="false" />
         </PreferenceCategory>
     </PreferenceScreen>
 

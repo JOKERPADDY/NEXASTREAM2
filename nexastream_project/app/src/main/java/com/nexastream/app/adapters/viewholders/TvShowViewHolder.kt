@@ -296,10 +296,16 @@ class TvShowViewHolder(
         } ?: currentSeason
     }
 
-    private fun setPoster(imageView: ImageView) {
+    private fun setPoster(imageView: ImageView, useTvPlaceholder: Boolean = false) {
         imageView.scaleType = if (isIptvProvider()) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         imageView.loadTvShowPoster(tvShow) {
-            fallback(R.drawable.glide_fallback_cover)
+            if (useTvPlaceholder) {
+                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.ic_launcher_foreground)
+                fallback(R.drawable.ic_launcher_foreground)
+            } else {
+                fallback(R.drawable.glide_fallback_cover)
+            }
             dontAnimate()
         }
     }
@@ -346,14 +352,19 @@ class TvShowViewHolder(
             if (tvShow.liveMetadata != null) LiveChannelOptionsDialog.show(context, tvShow)
             true
         }
+        binding.root.setOnFocusChangeListener { _, hasFocus ->
+            val animation = if (hasFocus) AnimationUtils.loadAnimation(context, R.anim.zoom_in) else AnimationUtils.loadAnimation(context, R.anim.zoom_out)
+            binding.root.startAnimation(animation)
+            animation.fillAfter = true
+        }
         
         binding.ivLivestreamPoster.scaleType = ImageView.ScaleType.FIT_CENTER
         binding.ivLivestreamPoster.setPadding(20.dp(context), 20.dp(context), 20.dp(context), 20.dp(context))
 
         Glide.with(binding.ivLivestreamPoster.context.applicationContext)
             .load(tvShow.poster ?: tvShow.banner)
-            .placeholder(R.drawable.bg_livestream_card)
-            .error(R.drawable.bg_livestream_card)
+            .placeholder(R.drawable.ic_launcher_foreground)
+            .error(R.drawable.ic_launcher_foreground)
             .transition(DrawableTransitionOptions.withCrossFade())
             .into(binding.ivLivestreamPoster)
 
@@ -443,7 +454,7 @@ class TvShowViewHolder(
                 }
             }
         }
-        setPoster(binding.ivTvShowPoster)
+        setPoster(binding.ivTvShowPoster, useTvPlaceholder = true)
         binding.tvTvShowQuality.apply {
             text = tvShow.quality ?: ""
             isVisible = !text.isNullOrEmpty()
@@ -561,7 +572,7 @@ class TvShowViewHolder(
                 animation.fillAfter = true
             }
         }
-        setPoster(binding.ivTvShowPoster)
+        setPoster(binding.ivTvShowPoster, useTvPlaceholder = true)
         binding.tvTvShowQuality.apply {
             text = tvShow.quality ?: ""
             isVisible = !text.isNullOrEmpty()

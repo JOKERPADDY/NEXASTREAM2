@@ -37,6 +37,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import com.nexastream.app.utils.DownloadQualityFormatter
 import androidx.media3.datasource.DataSource
@@ -958,15 +960,26 @@ class PlayerMobileFragment : Fragment() {
 
     private fun playOfflineDownload(download: Download) {
         isPlayingOfflineDownload = true
+        initializePlayer(currentExtraBuffering, currentSoftwareDecoder)
+
+        val storedLocation = Uri.parse(download.filePath)
+        val offlineUri = if (storedLocation.scheme == null) {
+            Uri.fromFile(File(download.filePath))
+        } else {
+            storedLocation
+        }
+        val offlineMimeType = download.mimeType?.takeUnless {
+            it.contains("mpegurl", ignoreCase = true) ||
+                it.equals("application/dash+xml", ignoreCase = true)
+        }
 
         val offlineServer = Video.Server(
             id = download.id,
             name = download.quality ?: getString(R.string.main_menu_downloads),
         )
         val offlineVideo = Video(
-            source = download.url,
-            headers = download.headers,
-            type = download.mimeType,
+            source = offlineUri.toString(),
+            type = offlineMimeType,
         )
         servers = listOf(offlineServer)
 
@@ -1169,6 +1182,9 @@ class PlayerMobileFragment : Fragment() {
 
 
     private fun displayVideo(video: Video, server: Video.Server) {
+        val isStreamsBackendSource = server.id.startsWith("streams_", ignoreCase = true)
+        val isNewStreamsSource = isStreamsBackendSource &&
+            currentVideo?.source != video.source
         currentVideo = video
         currentServer = server
         playbackAttemptStartedAt = SystemClock.elapsedRealtime()
@@ -1197,17 +1213,24 @@ class PlayerMobileFragment : Fragment() {
         updatePlayerHeader()
         updateCastAvailability(video)
 
-        if (server.name.contains("480p", ignoreCase = true) || server.id.contains("480p", ignoreCase = true)) {
-            player.trackSelectionParameters = player.trackSelectionParameters
-                .buildUpon()
-                .setMaxVideoSize(854, 480)
-                .build()
-        } else {
-            player.trackSelectionParameters = player.trackSelectionParameters
-                .buildUpon()
-                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                .build()
+        val hasExplicitVideoOverride = player.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_VIDEO }
+            .any { player.trackSelectionParameters.overrides.containsKey(it.mediaTrackGroup) }
+        val trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+        if (isNewStreamsSource) {
+            trackSelectionParameters
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
         }
+        if (isStreamsBackendSource && (isNewStreamsSource || !hasExplicitVideoOverride)) {
+            trackSelectionParameters.setForceHighestSupportedBitrate(true)
+        }
+        if (server.name.contains("480p", ignoreCase = true) || server.id.contains("480p", ignoreCase = true)) {
+            trackSelectionParameters.setMaxVideoSize(854, 480)
+        } else {
+            trackSelectionParameters.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+        }
+        player.trackSelectionParameters = trackSelectionParameters.build()
 
         if (UserPreferences.autoDownloadSubtitles && !isPlayingOfflineDownload) {
             viewModel.autoDownloadSubtitles(args.videoType)
@@ -1357,6 +1380,24 @@ class PlayerMobileFragment : Fragment() {
             }
         }
         player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                super.onTracksChanged(tracks)
+                val hasAudioSelected = tracks.groups.any { group ->
+                    group.type == C.TRACK_TYPE_AUDIO && group.isSelected
+                }
+                if (!hasAudioSelected) {
+                    tracks.groups.firstOrNull { group -> group.type == C.TRACK_TYPE_AUDIO }?.let { audioGroup ->
+                        if (audioGroup.length > 0) {
+                            val override = TrackSelectionOverride(audioGroup.mediaTrackGroup, listOf(0))
+                            player.trackSelectionParameters = player.trackSelectionParameters
+                                .buildUpon()
+                                .setOverrideForType(override)
+                                .build()
+                        }
+                    }
+                }
+            }
+
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 super.onVideoSizeChanged(videoSize)
                 if (videoSize.height > videoSize.width && videoSize.height > 0) {

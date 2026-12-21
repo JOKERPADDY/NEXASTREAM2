@@ -28,7 +28,9 @@ import com.nexastream.app.utils.setAlpha
 import com.nexastream.app.utils.setRgb
 import com.nexastream.app.utils.supportedTrackFormats
 import kotlin.math.roundToInt
+import androidx.media3.common.util.UnstableApi
 
+@UnstableApi
 abstract class PlayerSettingsView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -136,6 +138,8 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
     protected var onQualitySelected: ((Settings.Quality) -> Unit) =
         fun(quality) {
             val player = player ?: return
+            val isStreamsBackendPlayback = player.currentMediaItem?.mediaMetadata?.mediaServerId
+                ?.startsWith("streams_", ignoreCase = true) == true
 
             when (quality) {
                 is Settings.Quality.Auto -> {
@@ -143,9 +147,9 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
                         .buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                         .setMaxVideoBitrate(Int.MAX_VALUE)
-                        .setForceHighestSupportedBitrate(false)
+                        .setForceHighestSupportedBitrate(isStreamsBackendPlayback)
                         .build()
-                    UserPreferences.qualityHeight = null
+                    if (!isStreamsBackendPlayback) UserPreferences.qualityHeight = null
                 }
 
                 is Settings.Quality.VideoTrackInformation -> {
@@ -160,7 +164,7 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
                         )
                         .setForceHighestSupportedBitrate(false)
                         .build()
-                    UserPreferences.qualityHeight = quality.height
+                    if (!isStreamsBackendPlayback) UserPreferences.qualityHeight = quality.height
                 }
             }
 
@@ -637,21 +641,25 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
                             .sortedByDescending { it.height }
                     )
 
-                    list.filterIsInstance<VideoTrackInformation>()
-                        .find { it.height == UserPreferences.qualityHeight }
-                        ?.let {
-                            player.trackSelectionParameters = player.trackSelectionParameters
-                                .buildUpon()
-                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                .setOverrideForType(
-                                    TrackSelectionOverride(
-                                        it.trackGroup.mediaTrackGroup,
-                                        listOf(it.trackIndex)
+                    val isStreamsBackendPlayback = player.currentMediaItem?.mediaMetadata?.mediaServerId
+                        ?.startsWith("streams_", ignoreCase = true) == true
+                    if (!isStreamsBackendPlayback) {
+                        list.filterIsInstance<VideoTrackInformation>()
+                            .find { it.height == UserPreferences.qualityHeight }
+                            ?.let {
+                                player.trackSelectionParameters = player.trackSelectionParameters
+                                    .buildUpon()
+                                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                    .setOverrideForType(
+                                        TrackSelectionOverride(
+                                            it.trackGroup.mediaTrackGroup,
+                                            listOf(it.trackIndex)
+                                        )
                                     )
-                                )
-                                .setForceHighestSupportedBitrate(false)
-                                .build()
-                        }
+                                    .setForceHighestSupportedBitrate(false)
+                                    .build()
+                            }
+                    }
                 }
             }
 

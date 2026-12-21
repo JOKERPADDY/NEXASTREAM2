@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.models.Movie
+import com.nexastream.app.providers.StreamsProvider
 import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserPreferences
 import com.nexastream.app.utils.ProviderChangeNotifier
@@ -72,16 +73,15 @@ class MoviesViewModel @Inject constructor(
         _state.emit(State.Loading)
 
         try {
-            val genre = runCatching { UserPreferences.currentProvider.getGenre("movies", 1) }.getOrNull()
-            val categories = genre?.shows?.filterIsInstance<com.nexastream.app.models.Category>().orEmpty()
+            val provider = UserPreferences.currentProvider
+            val genre = runCatching { provider.getGenre("movies", 1) }.getOrNull()
+            val rawCategories = genre?.shows?.filterIsInstance<com.nexastream.app.models.Category>().orEmpty()
+            val categories = ParentalControlUtils.filterCategories(rawCategories)
 
             if (categories.isNotEmpty()) {
                 _state.emit(State.SuccessLoading(categories = categories, hasMore = false))
             } else {
-                val movies = ParentalControlUtils.filterItems(
-                    UserPreferences.currentProvider.getMovies()
-                ).filterIsInstance<Movie>()
-
+                val movies = ParentalControlUtils.filterItems(provider.getMovies()).filterIsInstance<Movie>()
                 page = 1
                 _state.emit(State.SuccessLoading(movies = movies, hasMore = movies.isNotEmpty()))
             }

@@ -52,21 +52,31 @@ class TvShowViewModel @Inject constructor(
         try {
             var tvShow = runCatching { UserPreferences.currentProvider.getTvShow(id) }.getOrNull()
             if (tvShow == null || (tvShow.seasons.isEmpty() && !id.all { it.isDigit() })) {
-                for (provider in com.nexastream.app.providers.Provider.providers.keys) {
-                    if (provider == UserPreferences.currentProvider || provider == com.nexastream.app.providers.NexaHomeProvider) continue
-                    val res = runCatching { provider.getTvShow(id) }.getOrNull()
+                val fallbackProviders = listOf(
+                    com.nexastream.app.providers.MovieBoxProvider,
+                    com.nexastream.app.providers.GengaProvider,
+                    com.nexastream.app.providers.NexaHomeProvider,
+                    com.nexastream.app.providers.SflixProvider
+                )
+                for (provider in fallbackProviders) {
+                    if (provider == UserPreferences.currentProvider) continue
+                    val res = runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(2_500) { provider.getTvShow(id) }
+                    }.getOrNull()
                     if (res != null && (res.seasons.isNotEmpty() || res.title.isNotBlank())) {
-                        UserPreferences.currentProvider = provider
                         tvShow = res
                         break
                     }
                 }
             }
-            if (tvShow == null) {
-                tvShow = UserPreferences.currentProvider.getTvShow(id)
+            var finalTvShow = tvShow ?: UserPreferences.currentProvider.getTvShow(id)
+
+            if (ParentalControlUtils.isParentalControlOrFamilyActive()) {
+                val filteredRecs = ParentalControlUtils.filterShows(finalTvShow.recommendations)
+                finalTvShow = finalTvShow.copy(recommendations = filteredRecs)
             }
 
-            _state.emit(State.SuccessLoading(tvShow))
+            _state.emit(State.SuccessLoading(finalTvShow))
         } catch (e: Exception) {
             Log.e("TvShowViewModel", "getTvShow: ", e)
             _state.emit(State.FailedLoading(e))

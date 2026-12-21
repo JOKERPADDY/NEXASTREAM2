@@ -1,14 +1,19 @@
 package com.nexastream.app.fragments.home
 
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nexastream.app.BuildConfig
+import com.nexastream.app.NexastreamApp
 import com.nexastream.app.adapters.AppAdapter
 import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.models.Category
 import com.nexastream.app.models.Episode
 import com.nexastream.app.models.Movie
+import com.nexastream.app.models.SportMatch
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.models.isLiveMatch
 import com.nexastream.app.providers.Provider
 import com.nexastream.app.repositories.HomeRepository
 import com.nexastream.app.utils.ParentalControlUtils
@@ -21,10 +26,15 @@ import com.nexastream.app.utils.UserPreferences
 import com.nexastream.app.utils.combine6
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,6 +42,10 @@ class HomeViewModel @Inject constructor(
     private val database: AppDatabase,
     private val repository: HomeRepository
 ) : ViewModel() {
+
+    private companion object {
+        const val TV_HOME_CONTENT_TIMEOUT_MS = 90_000L
+    }
 
     private val _state = MutableStateFlow<State>(State.Loading)
     private val _userDataCache = MutableStateFlow<UserDataCache.UserData?>(null)
@@ -81,14 +95,15 @@ class HomeViewModel @Inject constructor(
                 )
             } ?: emptyList()
 
-            (watchingMovies + enrichedEpisodes)
+            val combinedList = (watchingMovies + enrichedEpisodes)
                 .sortedByDescending { item ->
                     when (item) {
                         is Movie -> item.watchHistory?.lastEngagementTimeUtcMillis ?: item.watchedDate?.timeInMillis ?: 0L
                         is Episode -> item.watchHistory?.lastEngagementTimeUtcMillis ?: item.watchedDate?.timeInMillis ?: 0L
                         else -> 0L
                     }
-                } as List<AppAdapter.Item>
+                }
+            ParentalControlUtils.filterItems(combinedList)
         }
     }.onStart { emit(emptyList()) }.flowOn(Dispatchers.IO)
 
@@ -144,20 +159,49 @@ class HomeViewModel @Inject constructor(
             // 1. Hero Banner (Position 0)
             val heroCategory = state.categories.find { c -> 
                 c.name == Category.FEATURED || 
-                c.name == "Movies Banner" || 
                 c.name == "Series Banner" || 
-                c.name.endsWith("Banner", ignoreCase = true) 
+                (c.name.endsWith("Banner", ignoreCase = true) && !c.name.equals("Movies Banner", ignoreCase = true)) 
             }
             heroCategory?.let { c ->
                 categories.add(c.copy(list = c.list.map(::mergeItem))) 
             }
 
-            // 2. Live Sports (Position 1)
+            // 2. Live & Upcoming Sports (Unified single row, live matches shown first)
             val liveSportsCategory = state.categories.find { c ->
-                c.name.equals("Live Sports", ignoreCase = true) && c != heroCategory
+                (c.name.equals("Live Sports", ignoreCase = true) || c.name.equals("Live Sports (CDN)", ignoreCase = true)) && c != heroCategory
             }
-            liveSportsCategory?.let { c ->
-                categories.add(c.copy(list = c.list.map(::mergeItem)))
+            val upcomingMatchesCategory = state.categories.find { c ->
+                (c.name.equals("Upcoming Matches", ignoreCase = true) ||
+                 c.name.equals("Upcoming Sports", ignoreCase = true) ||
+                 c.name.equals("Upcoming & Recent", ignoreCase = true) ||
+                 c.name.equals("Daily Agenda", ignoreCase = true)) &&
+                c != heroCategory && c != liveSportsCategory
+            }
+
+            val combinedSportsList = ((liveSportsCategory?.list.orEmpty()) + (upcomingMatchesCategory?.list.orEmpty()))
+                .distinctBy { item ->
+                    when (item) {
+                        is com.nexastream.app.models.SportMatch -> "sportmatch:${item.id}"
+                        is TvShow -> "tvshow:${item.id}"
+                        is Movie -> "movie:${item.id}"
+                        else -> item.hashCode().toString()
+                    }
+                }
+                .sortedWith { a, b ->
+                    val aLive = (a as? com.nexastream.app.models.SportMatch)?.isLiveMatch == true
+                    val bLive = (b as? com.nexastream.app.models.SportMatch)?.isLiveMatch == true
+                    when {
+                        aLive && !bLive -> -1
+                        !aLive && bLive -> 1
+                        else -> 0
+                    }
+                }
+
+            if (combinedSportsList.isNotEmpty()) {
+                val baseCategory = liveSportsCategory ?: upcomingMatchesCategory
+                categories.add(Category("Live Sports", combinedSportsList.map(::mergeItem)).apply {
+                    itemType = baseCategory?.itemType ?: AppAdapter.Type.CATEGORY_MOBILE_ITEM
+                })
             }
 
             // 3. Continue Watching (Position 2)
@@ -181,7 +225,7 @@ class HomeViewModel @Inject constructor(
                  c.name == "Recommended For You" || 
                  c.name.startsWith("Because You Watched", ignoreCase = true) ||
                  c.name == "⭐ Recommended Vibes") && 
-                c != heroCategory && c != liveSportsCategory
+                c != heroCategory && c != liveSportsCategory && c != upcomingMatchesCategory
             }
             recommendedCategory?.let { c ->
                 categories.add(c.copy(list = c.list.map(::mergeItem)))
@@ -191,32 +235,23 @@ class HomeViewModel @Inject constructor(
             val livestreamCategory = state.categories.find { c ->
                 (c.name.equals("Livestream", ignoreCase = true) || 
                  c.name.startsWith("Livestream", ignoreCase = true) ||
-                 c.name.equals("CDN Live Channels", ignoreCase = true)) && 
-                c != heroCategory && c != liveSportsCategory && c != recommendedCategory
+                 c.name.equals("CDN Live Channels", ignoreCase = true) ||
+                 c.name.equals("CDN Live TV & Channels", ignoreCase = true) ||
+                 c.name.equals("Live Channels", ignoreCase = true) ||
+                 c.name.equals("Live Sports & TV", ignoreCase = true)) &&
+                c != heroCategory && c != liveSportsCategory && c != upcomingMatchesCategory && c != recommendedCategory
             }
             livestreamCategory?.let { c ->
                 categories.add(c.copy(list = c.list.map(::mergeItem)))
             }
 
-            // 6. Upcoming Matches (Position 5)
-            val upcomingMatchesCategory = state.categories.find { c ->
-                (c.name.equals("Upcoming Matches", ignoreCase = true) ||
-                 c.name.equals("Upcoming Sports", ignoreCase = true) ||
-                 c.name.equals("Upcoming & Recent", ignoreCase = true) ||
-                 c.name.equals("Daily Agenda", ignoreCase = true)) &&
-                c != heroCategory && c != liveSportsCategory && c != recommendedCategory && c != livestreamCategory
-            }
-            upcomingMatchesCategory?.let { c ->
-                categories.add(c.copy(list = c.list.map(::mergeItem)))
-            }
-
-            // 7. Other categories follow (Trending Today, Favorites, Networks, Genres, etc.)
+            // 6. Other categories follow (Trending Today, Favorites, Networks, Genres, etc.)
             val prioritySet = setOfNotNull(
                 heroCategory,
                 liveSportsCategory,
+                upcomingMatchesCategory,
                 recommendedCategory,
-                livestreamCategory,
-                upcomingMatchesCategory
+                livestreamCategory
             )
 
             state.categories.filter { c -> c !in prioritySet }.forEach { c ->
@@ -303,25 +338,63 @@ class HomeViewModel @Inject constructor(
     private var getHomeJob: Job? = null
 
     fun getHome(force: Boolean = false) {
-        val provider = currentProvider ?: return
+        val provider = currentProvider ?: UserPreferences.currentProvider.also { currentProvider = it }
         if (!force && _state.value is State.SuccessLoading) return
 
         getHomeJob?.cancel()
         getHomeJob = viewModelScope.launch(Dispatchers.IO) {
             val cached = repository.getCachedHome(provider)
+            val isTvUi = UserPreferences.forceTvUi || BuildConfig.APP_LAYOUT == "tv" || runCatching {
+                NexastreamApp.instance.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            }.getOrDefault(false)
+
             if (!cached.isNullOrEmpty()) {
                 _state.emit(State.SuccessLoading(cached))
-            } else {
+            } else if (!isTvUi) {
                 _state.emit(State.SuccessLoading(emptyList()))
             }
 
+            var loadedContent = !cached.isNullOrEmpty()
             try {
-                repository.getHomeFlow(provider).collect { categories ->
-                    if (categories.isNotEmpty()) {
-                        _state.emit(State.SuccessLoading(categories))
-                        repository.updateUserDataCache(provider, _userDataCache.value)
+                coroutineScope {
+                    val firstContentAvailable = CompletableDeferred<Unit>()
+                    val homeJob = launch {
+                        try {
+                            repository.getHomeFlow(provider).collect { categories ->
+                                if (categories.isNotEmpty()) {
+                                    loadedContent = true
+                                    firstContentAvailable.complete(Unit)
+                                    _state.emit(State.SuccessLoading(categories))
+                                    if (!isTvUi) {
+                                        repository.updateUserDataCache(provider, _userDataCache.value)
+                                    }
+                                }
+                            }
+                        } finally {
+                            firstContentAvailable.complete(Unit)
+                        }
                     }
+
+                    if (isTvUi && !loadedContent) {
+                        withTimeoutOrNull(TV_HOME_CONTENT_TIMEOUT_MS) {
+                            firstContentAvailable.await()
+                        }
+                        if (!loadedContent) {
+                            homeJob.cancelAndJoin()
+                            return@coroutineScope
+                        }
+                    }
+
+                    homeJob.join()
                 }
+                if (isTvUi && loadedContent) {
+                    repository.updateUserDataCache(provider, _userDataCache.value)
+                }
+                if (isTvUi && !loadedContent) {
+                    _state.emit(State.FailedLoading(IllegalStateException("No home content could be loaded.")))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e("HomeViewModel", "getHome failed", e)
                 if (cached.isNullOrEmpty()) {

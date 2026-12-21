@@ -131,7 +131,7 @@ class MainTvActivity : FragmentActivity() {
                     }
 
                     when (destination.id) {
-                        R.id.search, R.id.providers, R.id.home, R.id.movies, R.id.tv_shows, R.id.kids, R.id.short_tv, R.id.anime, R.id.explore, R.id.live_guide, R.id.downloads, R.id.settings -> {
+                        R.id.search, R.id.providers, R.id.home, R.id.movies, R.id.tv_shows, R.id.kids, R.id.anime, R.id.explore, R.id.live_guide, R.id.downloads, R.id.settings -> {
                             binding.navMain.visibility = View.VISIBLE
                             updateNavigationVisibility()
                         }
@@ -167,7 +167,8 @@ class MainTvActivity : FragmentActivity() {
                     MainViewModel.State.InstallingUpdate -> updateAppDialog?.isLoading = true
                     is MainViewModel.State.FailedUpdate -> {
                         updateAppDialog?.isLoading = false
-                        val url = state.apkUrl.takeIf { !it.isNullOrBlank() } ?: "https://github.com/JOKERPADDY/NEXASTREAM2/releases"
+                        val url = state.apkUrl.takeIf { !it.isNullOrBlank() }
+                            ?: "https://nexastream-73801.web.app/download"
                         Toast.makeText(this@MainTvActivity, "Opening update download link...", Toast.LENGTH_SHORT).show()
                         try {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -186,7 +187,7 @@ class MainTvActivity : FragmentActivity() {
                     R.id.home -> {
                         if (binding.navMain.hasFocus()) finish() else binding.navMain.requestFocus()
                     }
-                    R.id.settings, R.id.search, R.id.providers, R.id.movies, R.id.tv_shows, R.id.short_tv, R.id.live_guide, R.id.downloads -> {
+                    R.id.settings, R.id.search, R.id.providers, R.id.movies, R.id.tv_shows, R.id.live_guide, R.id.downloads -> {
                         navigateToProviderHome(controller)
                         binding.navMain.requestFocus()
                     }
@@ -286,10 +287,16 @@ class MainTvActivity : FragmentActivity() {
     private fun updateNavigationVisibility() {
         UserPreferences.currentProvider?.let { provider ->
             val isIptv = provider is IptvProvider
+            val isSingleFeed = provider is com.nexastream.app.providers.VipindiProvider ||
+                    provider is com.nexastream.app.providers.CyWebProvider ||
+                    provider.name.contains("Vipindi", ignoreCase = true) ||
+                    provider.name.contains("CyWeb", ignoreCase = true)
+
+            binding.navMain.menu.findItem(R.id.providers)?.isVisible = true
             binding.navMain.menu.findItem(R.id.search)?.isVisible = true
-            binding.navMain.menu.findItem(R.id.movies)?.isVisible = Provider.supportsMovies(provider)
+            binding.navMain.menu.findItem(R.id.movies)?.isVisible = Provider.supportsMovies(provider) && !isSingleFeed
             val tvShowsItem = binding.navMain.menu.findItem(R.id.tv_shows)
-            tvShowsItem?.isVisible = Provider.supportsTvShows(provider)
+            tvShowsItem?.isVisible = Provider.supportsTvShows(provider) && !isSingleFeed
             tvShowsItem?.title = if (isIptv)
                 getString(R.string.main_menu_all_channels) else getString(R.string.main_menu_tv_shows)
 

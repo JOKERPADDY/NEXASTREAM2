@@ -29,12 +29,12 @@ import com.nexastream.app.models.Episode
 import com.nexastream.app.models.Movie
 import com.nexastream.app.models.SportMatch
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.models.isLiveMatch
 import com.nexastream.app.providers.NexaHomeProvider
 import com.nexastream.app.repositories.HomeRepository
 import com.nexastream.app.utils.CacheUtils
 import com.nexastream.app.utils.LoggingUtils
 import com.nexastream.app.utils.setupFocusUpToTopNav
-import com.nexastream.app.utils.ProviderChangeNotifier
 import com.nexastream.app.utils.UserPreferences
 import com.nexastream.app.utils.activityViewModelsFactory
 import kotlinx.coroutines.Dispatchers
@@ -82,17 +82,10 @@ class HomeTvFragment : Fragment() {
 
         initializeHome()
 
-        // Lightweight refresh when provider changes
-        viewLifecycleOwner.lifecycleScope.launch {
-            ProviderChangeNotifier.providerChangeFlow
-                .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
-                .collect { viewModel.getHome(force = true) }
-        }
-
         setupUpdateBanner()
 
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.state.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).collect { state ->
+            viewModel.state.flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED).collect { state ->
                 when (state) {
                     HomeViewModel.State.Loading -> {
                         if (appAdapter.items.isEmpty()) {
@@ -100,14 +93,23 @@ class HomeTvFragment : Fragment() {
                                 root.alpha = 1f
                                 root.visibility = View.VISIBLE
                                 pbIsLoading.visibility = View.VISIBLE
+                                tvIsLoadingMessage.apply {
+                                    text = getString(R.string.home_loading_message)
+                                    visibility = View.VISIBLE
+                                }
                                 gIsLoadingRetry.visibility = View.GONE
                             }
                         }
                     }
                     is HomeViewModel.State.SuccessLoading -> {
+                        val shouldFocusHome = appAdapter.items.isEmpty()
                         displayHome(state.categories)
                         binding.vgvHome.visibility = View.VISIBLE
                         binding.isLoading.root.visibility = View.GONE
+                        binding.isLoading.tvIsLoadingMessage.visibility = View.GONE
+                        if (shouldFocusHome) {
+                            binding.vgvHome.post { _binding?.vgvHome?.requestFocus() }
+                        }
                     }
                     is HomeViewModel.State.FailedLoading -> {
                         val code = (state.error as? retrofit2.HttpException)?.code()
@@ -118,13 +120,11 @@ class HomeTvFragment : Fragment() {
                             viewModel.getHome()
                             return@collect
                         }
-                        Toast.makeText(
-                            requireContext(),
-                            state.error.message ?: "",
-                            Toast.LENGTH_SHORT
-                        ).show()
                         binding.isLoading.apply {
+                            root.visibility = View.VISIBLE
                             pbIsLoading.visibility = View.GONE
+                            tvIsLoadingMessage.visibility = View.GONE
+                            tvIsLoadingError.text = getString(R.string.home_loading_error_message)
                             gIsLoadingRetry.visibility = View.VISIBLE
                             btnIsLoadingRetry.setOnClickListener { viewModel.getHome() }
                             btnIsLoadingClearCache.setOnClickListener {
@@ -136,6 +136,7 @@ class HomeTvFragment : Fragment() {
                                 LoggingUtils.showErrorDialog(requireContext(), state.error)
                             }
                             binding.vgvHome.visibility = View.GONE
+                            btnIsLoadingRetry.post { btnIsLoadingRetry.requestFocus() }
                         }
                     }
                 }
@@ -160,9 +161,10 @@ class HomeTvFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        super.onDestroyView()
         appAdapter.onSaveInstanceState(binding.vgvHome)
+        binding.vgvHome.adapter = null
         _binding = null
+        super.onDestroyView()
     }
 
 
@@ -172,7 +174,7 @@ class HomeTvFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            mainViewModel.state.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).collect { state ->
+            mainViewModel.state.flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED).collect { state ->
                 when (state) {
                     is MainViewModel.State.SuccessCheckingUpdate -> {
                         binding.cvUpdateBanner.isVisible = true
@@ -188,6 +190,10 @@ class HomeTvFragment : Fragment() {
                     is MainViewModel.State.SuccessDownloadingUpdate -> {
                         mainViewModel.installUpdate(requireContext(), state.apk)
                         binding.btnUpdateBannerInstall.text = "Installing..."
+                    }
+                    is MainViewModel.State.FailedUpdate -> {
+                        binding.btnUpdateBannerInstall.isEnabled = true
+                        binding.btnUpdateBannerInstall.text = getString(R.string.update)
                     }
                     else -> {}
                 }
@@ -352,7 +358,7 @@ class HomeTvFragment : Fragment() {
                         "All TV Shows" -> "tmdb_tv_popular" to category.name
                         "Trending Series" -> "tmdb_tv_popular" to category.name
 
-                        "STREAMS Kids" -> "streams_kids" to "Kids"
+                        "STREAMS Kids", "Kids" -> "streams_kids" to "Kids"
                         "Kids & Family" -> "tmdb_kids_family" to category.name
                         "Cartoon Movies", "CartoonMovies" -> "streams_cartoon_movies" to category.name
                         "Cartoon Series" -> "streams_cartoon_series" to category.name
@@ -369,7 +375,7 @@ class HomeTvFragment : Fragment() {
                         "Minions" -> "streams_minions" to category.name
                         "Peppa Pig" -> "search_Peppa Pig" to category.name
 
-                        "STREAMS Anime" -> "streams_anime" to "Anime"
+                        "STREAMS Anime", "Anime" -> "streams_anime" to "Anime"
                         "Anime Universe" -> "tmdb_anime_universe" to category.name
                         "Anime Movies" -> "streams_anime_movies" to category.name
                         "Japanese Anime" -> "streams_japanese_anime" to category.name
@@ -438,49 +444,130 @@ class HomeTvFragment : Fragment() {
         }
     }
 
-    private fun displayHome(categories: List<Category>) {
-        val isHomeProvider = UserPreferences.currentProvider == NexaHomeProvider
-        val homeBanners = categories.filter {
-            it.name == "Movies Banner" || it.name == "Series Banner"
-        }
-        val featuredCategory = categories.firstOrNull { it.name == Category.FEATURED }
-        val displayCategories = if (isHomeProvider) {
-            val featuredItems = (
-                featuredCategory?.list.orEmpty() + homeBanners.flatMap { it.list }
-            ).filter { it is Movie || it is TvShow }.ifEmpty {
-                categories.filter {
-                    it.name == "Trending Today" ||
-                        it.name == "Trending Series" ||
-                        it.name == "Popular Movies" ||
-                        it.name == "Popular TV Shows"
-                }.flatMap { it.list }.filter { it is Movie || it is TvShow }
-            }.distinctBy { item ->
+    private fun isSingleFeedProvider(): Boolean {
+        val provider = UserPreferences.currentProvider ?: return false
+        return provider is com.nexastream.app.providers.VipindiProvider ||
+            provider is com.nexastream.app.providers.CyWebProvider ||
+            provider.name.contains("Vipindi", ignoreCase = true) ||
+            provider.name.contains("CyWeb", ignoreCase = true)
+    }
+
+    private fun displayHome(loadedCategories: List<Category>) {
+        val categories = loadedCategories.filterNot { it.name.contains("short", ignoreCase = true) }
+        val tvCategories = if (isSingleFeedProvider()) {
+            categories
+        } else {
+            val featuredCategory = categories.firstOrNull { it.name == Category.FEATURED }
+            val bannerCategories = categories.filter {
+                it.name == Category.FEATURED ||
+                    it.name.equals("Series Banner", ignoreCase = true)
+            }
+            fun mediaItems(items: List<AppAdapter.Item>) = items.filter { it is Movie || it is TvShow }
+            fun mediaKey(item: AppAdapter.Item) = when (item) {
+                is Movie -> "movie:${item.id}"
+                is TvShow -> "tv:${item.id}"
+                else -> item.hashCode().toString()
+            }
+
+            val namedFallbackHero = categories.firstOrNull { category ->
+                category.name.equals("Recommended For You", ignoreCase = true) ||
+                    category.name.equals("✨ Recommended For You", ignoreCase = true) ||
+                    category.name.equals("Recommended Vibes", ignoreCase = true) ||
+                    category.name.equals("⭐ Recommended Vibes", ignoreCase = true) ||
+                    category.name.equals("Trending Today", ignoreCase = true) ||
+                    category.name.equals("Trending Series", ignoreCase = true) ||
+                    category.name.equals("Popular Movies", ignoreCase = true) ||
+                    category.name.equals("Popular TV Shows", ignoreCase = true)
+            }
+            val genericFallbackHero = categories.firstOrNull { category ->
+                !category.name.contains("live", ignoreCase = true) &&
+                    !category.name.contains("sport", ignoreCase = true) &&
+                    !category.name.contains("upcoming", ignoreCase = true) &&
+                    mediaItems(category.list).isNotEmpty()
+            }
+            val heroItems = (
+                mediaItems(bannerCategories.flatMap { it.list }).ifEmpty {
+                    mediaItems(namedFallbackHero?.list.orEmpty()).ifEmpty {
+                        mediaItems(genericFallbackHero?.list.orEmpty())
+                    }
+                }
+            ).distinctBy(::mediaKey).take(10)
+            val heroCategory = heroItems.takeIf { it.isNotEmpty() }?.let { items ->
+                Category(Category.FEATURED, items).apply {
+                    selectedIndex = featuredCategory?.selectedIndex
+                        ?.coerceIn(0, items.lastIndex)
+                        ?: 0
+                }
+            }
+            val displayCategories = if (heroCategory != null) {
+                categories.filterNot { it in bannerCategories }
+            } else {
+                categories
+            }
+            val liveSportsCategory = displayCategories.firstOrNull {
+                it.name.equals("Live Sports", ignoreCase = true) ||
+                    it.name.equals("Live Sports (CDN)", ignoreCase = true)
+            }
+            val upcomingCategory = displayCategories.firstOrNull {
+                it.name.equals("Upcoming Matches", ignoreCase = true) ||
+                    it.name.equals("Upcoming Sports", ignoreCase = true) ||
+                    it.name.equals("Upcoming & Recent", ignoreCase = true) ||
+                    it.name.equals("Daily Agenda", ignoreCase = true)
+            }
+
+            val combinedSportsList = ((liveSportsCategory?.list.orEmpty()) + (upcomingCategory?.list.orEmpty()))
+                .distinctBy { item ->
                     when (item) {
+                        is SportMatch -> "sportmatch:${item.id}"
+                        is TvShow -> "tvshow:${item.id}"
                         is Movie -> "movie:${item.id}"
-                        is TvShow -> "tv:${item.id}"
                         else -> item.hashCode().toString()
                     }
                 }
-            val withoutOldBanners = categories.filterNot {
-                it.name == Category.FEATURED ||
-                    it.name == "Movies Banner" ||
-                    it.name == "Series Banner"
-            }
-            if (featuredItems.isNotEmpty()) {
-                val mergedFeatured = Category(Category.FEATURED, featuredItems).apply {
-                    selectedIndex = featuredCategory?.selectedIndex
-                        ?.coerceIn(0, featuredItems.lastIndex)
-                        ?: 0
+                .sortedWith { a, b ->
+                    val aLive = (a as? SportMatch)?.isLiveMatch == true
+                    val bLive = (b as? SportMatch)?.isLiveMatch == true
+                    when {
+                        aLive && !bLive -> -1
+                        !aLive && bLive -> 1
+                        else -> 0
+                    }
                 }
-                listOf(mergedFeatured) + withoutOldBanners
-            } else {
-                withoutOldBanners
-            }
-        } else {
-            categories
-        }
 
-        val tvCategories = displayCategories
+            val combinedSportsCategory = if (combinedSportsList.isNotEmpty()) {
+                val baseCategory = liveSportsCategory ?: upcomingCategory
+                Category("Live Sports", combinedSportsList).apply {
+                    itemType = baseCategory?.itemType ?: AppAdapter.Type.CATEGORY_TV_ITEM
+                }
+            } else null
+
+            val livestreamCategory = displayCategories.firstOrNull {
+                it.name.equals("Livestream", ignoreCase = true) ||
+                    it.name.startsWith("Livestream", ignoreCase = true) ||
+                    it.name.equals("CDN Live Channels", ignoreCase = true) ||
+                    it.name.equals("CDN Live TV & Channels", ignoreCase = true) ||
+                    it.name.equals("Live Channels", ignoreCase = true) ||
+                    it.name.equals("Live Sports & TV", ignoreCase = true)
+            }
+            val recommendedCategory = displayCategories.firstOrNull {
+                it.name.contains("recommended", ignoreCase = true) ||
+                    it.name.contains("because you watched", ignoreCase = true)
+            }
+            val priorityCategories = listOfNotNull(
+                heroCategory,
+                combinedSportsCategory,
+                livestreamCategory,
+                recommendedCategory,
+            )
+            val omittedCategories = setOfNotNull(
+                heroCategory,
+                liveSportsCategory,
+                upcomingCategory,
+                livestreamCategory,
+                recommendedCategory
+            )
+            priorityCategories + displayCategories.filterNot { it in omittedCategories }
+        }
         tvCategories
             .find { it.name == Category.FEATURED }
             ?.also {
@@ -518,12 +605,15 @@ class HomeTvFragment : Fragment() {
                 .filter { it.list.isNotEmpty() }
                 .onEach { category ->
                     if (category.name != getString(R.string.home_continue_watching)) {
-                        val isLivestream = category.name.equals("Livestream", ignoreCase = true) ||
-                            category.name.equals("CDN Live Channels", ignoreCase = true) ||
-                            category.name.equals("Live Channels", ignoreCase = true)
+                        val isLive = isLiveContentCategory(category.name)
                         category.list.forEach { show ->
-                            if (isLivestream && show is TvShow) {
-                                show.itemType = AppAdapter.Type.LIVESTREAM_TV_ITEM
+                            if (isLive) {
+                                when (show) {
+                                    is SportMatch -> show.itemType = AppAdapter.Type.SPORT_MATCH_ITEM
+                                    is Episode -> show.itemType = AppAdapter.Type.EPISODE_TV_ITEM
+                                    is TvShow -> show.itemType = AppAdapter.Type.LIVESTREAM_TV_ITEM
+                                    is Movie -> show.itemType = AppAdapter.Type.MOVIE_TV_ITEM
+                                }
                             } else {
                                 when (show) {
                                     is Episode -> show.itemType = AppAdapter.Type.EPISODE_TV_ITEM
@@ -541,6 +631,19 @@ class HomeTvFragment : Fragment() {
                     }
                 }
         )
+    }
+
+    private fun isLiveContentCategory(name: String): Boolean {
+        val lower = name.lowercase().trim()
+        return lower == "live sports" ||
+            lower == "live sports (cdn)" ||
+            lower == "live sports & tv" ||
+            lower == "livestream" ||
+            lower.startsWith("livestream") ||
+            lower == "cdn live channels" ||
+            lower == "cdn live tv & channels" ||
+            lower == "cdn live tv" ||
+            lower == "live channels"
     }
 
     fun resetSwiperSchedule() {

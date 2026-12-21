@@ -93,13 +93,7 @@ class CategoryViewHolder(
     }
 
     private fun getDisplayName(name: String): String {
-        return when (name) {
-            "Movies Banner" -> "Featured Movies"
-            "Series Banner" -> "Featured Series"
-            "Kids Banner" -> "Featured Kids"
-            "Anime Banner" -> "Featured Anime"
-            else -> name
-        }
+        return name
     }
 
     private fun displayMobileItem(
@@ -297,39 +291,35 @@ class CategoryViewHolder(
         }
 
         binding.btnChipGenre.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(
-                    id = "all_genres",
-                    name = context.getString(R.string.search_filters_genres)
-                )
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "all_genres")
+                putString("name", context.getString(R.string.search_filters_genres))
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
 
         binding.btnChipNew.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(
-                    id = "new_releases",
-                    name = "New 2026"
-                )
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "new_releases")
+                putString("name", "New 2026")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
 
         binding.btnChipTrending.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(
-                    id = "trending",
-                    name = "Trending"
-                )
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "trending")
+                putString("name", "Trending")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
 
         binding.btnChipAll.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(
-                    id = "all_content",
-                    name = "All Content"
-                )
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "all_content")
+                putString("name", "All Content")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
 
         // Setup Mini Cards HorizontalGridView
@@ -526,24 +516,32 @@ class CategoryViewHolder(
         updateHeroContent(initialSelected)
 
         binding.btnChipGenre.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(id = "all_genres", name = "Genres & Categories")
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "all_genres")
+                putString("name", "Genres & Categories")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
         binding.btnChipNew.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(id = "new_releases", name = "New Releases 2026")
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "new_releases")
+                putString("name", "New Releases 2026")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
         binding.btnChipTrending.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(id = "trending", name = "Trending Now")
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "trending")
+                putString("name", "Trending Now")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
         binding.btnChipAll.setOnClickListener {
-            binding.root.findNavController().navigate(
-                HomeTvFragmentDirections.actionHomeToGenre(id = "all_content", name = "All Library Content")
-            )
+            val bundle = android.os.Bundle().apply {
+                putString("id", "all_content")
+                putString("name", "All Library Content")
+            }
+            binding.root.findNavController().navigate(R.id.genre, bundle)
         }
 
         val miniAdapter = (binding.hgvHeroPosters.adapter as? FeaturedMiniCardAdapter)

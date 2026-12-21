@@ -53,7 +53,7 @@
         android:layout_margin="12dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:clickable="true"
-        android:focusable="true"
+        android:focusable="false"
         android:padding="6dp"
         android:src="@drawable/ic_notification_bell"
         android:visibility="gone"

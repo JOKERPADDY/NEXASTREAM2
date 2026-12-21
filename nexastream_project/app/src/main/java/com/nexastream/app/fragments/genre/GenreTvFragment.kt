@@ -238,7 +238,11 @@ open class GenreTvFragment : Fragment() {
     }
 
     private fun isHeroLayoutGenre(): Boolean {
-        return args.id == "kids" || args.id == "anime" || this is KidsTvFragment || this is AnimeTvFragment
+        val idLower = args.id.lowercase()
+        return idLower == "kids" || idLower == "anime" || 
+               idLower == "tmdb_kids_family" || idLower == "tmdb_anime_universe" ||
+               idLower == "streams_kids" || idLower == "streams_anime" ||
+               this is KidsTvFragment || this is AnimeTvFragment
     }
 
     private fun initializeGenre() {
@@ -275,9 +279,29 @@ open class GenreTvFragment : Fragment() {
             binding.hgvSubcategories.visibility = View.GONE
             binding.vgvGenre.setNumColumns(1)
 
-            categories.forEach { category ->
-                category.itemSpacing = requireContext().resources.getDimension(R.dimen.genre_spacing).toInt()
-                category.itemType = if (category.name == Category.FEATURED) {
+            val itemSpacing = requireContext().resources.getDimension(R.dimen.genre_spacing).toInt()
+            val updatedCategories = categories.toMutableList()
+
+            val hasHero = updatedCategories.any {
+                it.name == Category.FEATURED || it.name.contains("Banner", ignoreCase = true)
+            }
+            if (!hasHero && isHeroLayoutGenre()) {
+                val featuredList = updatedCategories.flatMap { it.list }
+                    .distinctBy { item ->
+                        when (item) {
+                            is Movie -> "movie:${item.id}"
+                            is TvShow -> "series:${item.id}"
+                            else -> "${item.javaClass.name}:${item.hashCode()}"
+                        }
+                    }.take(8)
+                if (featuredList.isNotEmpty()) {
+                    updatedCategories.add(0, Category(Category.FEATURED, featuredList))
+                }
+            }
+
+            updatedCategories.forEach { category ->
+                category.itemSpacing = itemSpacing
+                category.itemType = if (category.name == Category.FEATURED || category.name.contains("Banner", ignoreCase = true)) {
                     AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
                 } else {
                     AppAdapter.Type.CATEGORY_TV_ITEM
@@ -289,24 +313,44 @@ open class GenreTvFragment : Fragment() {
                     }
                 }
             }
-            appAdapter.submitList(categories)
+            appAdapter.submitList(updatedCategories)
         } else if (isHeroLayoutGenre() && binding.hgvSubcategories.visibility != View.VISIBLE) {
             binding.tvGenreName.visibility = View.GONE
-            genre.shows.forEach { show ->
-                when (show) {
-                    is Movie -> show.itemType = AppAdapter.Type.MOVIE_TV_ITEM
-                    is TvShow -> show.itemType = AppAdapter.Type.TV_SHOW_TV_ITEM
-                }
-            }
-            val featuredList = genre.shows.take(8)
-            val featuredCategory = Category(Category.FEATURED, featuredList).apply {
-                itemType = AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
-            }
-            val allCategory = Category("All $headerName", genre.shows).apply {
-                itemType = AppAdapter.Type.CATEGORY_TV_ITEM
-            }
             binding.vgvGenre.setNumColumns(1)
-            appAdapter.submitList(listOf(featuredCategory, allCategory))
+            val itemSpacing = requireContext().resources.getDimension(R.dimen.genre_spacing).toInt()
+
+            val showsList = genre.shows.filterIsInstance<com.nexastream.app.models.Show>()
+            if (showsList.isNotEmpty()) {
+                val resultList = mutableListOf<Category>()
+                val featuredList = showsList.take(8)
+                featuredList.forEach { show ->
+                    when (show) {
+                        is Movie -> show.itemType = AppAdapter.Type.MOVIE_TV_ITEM
+                        is TvShow -> show.itemType = AppAdapter.Type.TV_SHOW_TV_ITEM
+                    }
+                }
+                val heroCategory = Category(Category.FEATURED, featuredList).apply {
+                    this.itemSpacing = itemSpacing
+                    itemType = AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
+                }
+                resultList.add(heroCategory)
+
+                showsList.forEach { show ->
+                    when (show) {
+                        is Movie -> show.itemType = AppAdapter.Type.MOVIE_TV_ITEM
+                        is TvShow -> show.itemType = AppAdapter.Type.TV_SHOW_TV_ITEM
+                    }
+                }
+                val contentCategory = Category(headerName, showsList).apply {
+                    this.itemSpacing = itemSpacing
+                    itemType = AppAdapter.Type.CATEGORY_TV_ITEM
+                }
+                resultList.add(contentCategory)
+
+                appAdapter.submitList(resultList)
+            } else {
+                appAdapter.submitList(emptyList())
+            }
         } else {
             if (binding.hgvSubcategories.visibility != View.VISIBLE) {
                 binding.tvGenreName.visibility = View.VISIBLE

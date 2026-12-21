@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -38,6 +39,17 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 object AkSportsLiveProvider : IptvProvider {
+    data class HomeMatchRows(
+        val live: List<SportMatch>,
+        val upcoming: List<SportMatch>,
+    )
+
+    private data class CachedHomeMatchRows(
+        val cachedAtMillis: Long,
+        val rows: HomeMatchRows,
+    )
+
+    private const val HOME_MATCH_CACHE_TTL_MS = 60_000L
     private var activeHost: String = "https://strmfree.st"
     private val FALLBACK_HOSTS = listOf(
         "https://strmfree.st",
@@ -55,6 +67,11 @@ object AkSportsLiveProvider : IptvProvider {
         .readTimeout(5, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
+    private val homeMatchClient = com.nexastream.app.utils.NetworkClient.compatibleTrustAll.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
+        .build()
     private val resolverClient = com.nexastream.app.utils.NetworkClient.compatibleTrustAll.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -63,6 +80,8 @@ object AkSportsLiveProvider : IptvProvider {
         
     private val sourceCache = ConcurrentHashMap<String, List<SportMatch.MatchSource>>()
     private val persistedMatches = ConcurrentHashMap<String, SportMatch>()
+    private val homeMatchRowsMutex = Mutex()
+    @Volatile private var homeMatchRowsCache: CachedHomeMatchRows? = null
     private val categoryMetadata = ConcurrentHashMap<String, String>()
     private data class ResolverStreamCacheEntry(val streams: List<SportStream>, val cachedAtMs: Long)
     private val resolverStreamCache = ConcurrentHashMap<String, ResolverStreamCacheEntry>()
@@ -76,12 +95,12 @@ object AkSportsLiveProvider : IptvProvider {
     override val language: String = "en"
 
     override suspend fun getHome(): List<Category> = coroutineScope {
-        val liveDeferred = async { getLiveMatches() }
-        val allDeferred = async { getAllMatches() }
+        val matchRowsDeferred = async { getHomeMatchRows() }
         val sportsCatsDeferred = async { getSportsCategories() }
         
-        val liveMatches = liveDeferred.await()
-        val allMatches = allDeferred.await()
+        val matchRows = matchRowsDeferred.await()
+        val liveMatches = matchRows.live
+        val allMatches = matchRows.upcoming
         val sportsCats = sportsCatsDeferred.await()
         
         Log.d("AkSportsLiveProvider", "getHome Summary: live=${liveMatches.size}, all=${allMatches.size}, cats=${sportsCats.size}")
@@ -112,10 +131,11 @@ object AkSportsLiveProvider : IptvProvider {
         
         val result = mutableListOf<Category>()
         
-        if (currentLiveList.isNotEmpty()) {
+        val combinedSportsMatches = (currentLiveList + upcomingMatches).distinctBy { it.id }
+        if (combinedSportsMatches.isNotEmpty()) {
             result.add(Category(
                 name = "Live Sports",
-                list = currentLiveList
+                list = combinedSportsMatches
             ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM })
         }
 
@@ -130,13 +150,6 @@ object AkSportsLiveProvider : IptvProvider {
             result.add(Category(
                 name = "Sports Categories",
                 list = sortedCats
-            ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM })
-        }
-        
-        if (upcomingMatches.isNotEmpty()) {
-            result.add(Category(
-                name = "Upcoming & Recent",
-                list = upcomingMatches.sortedByDescending { it.title.contains("Chelsea", ignoreCase = true) || it.league.contains("PREMIER LEAGUE", ignoreCase = true) }
             ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM })
         }
         
@@ -217,6 +230,50 @@ object AkSportsLiveProvider : IptvProvider {
         cats
     }
 
+    suspend fun getHomeMatchRows(): HomeMatchRows = withContext(Dispatchers.IO) {
+        homeMatchRowsMutex.withLock {
+            val now = System.currentTimeMillis()
+            homeMatchRowsCache?.takeIf { now - it.cachedAtMillis < HOME_MATCH_CACHE_TTL_MS }?.let {
+                return@withLock it.rows
+            }
+
+            val staleRows = homeMatchRowsCache?.rows
+            val body = runCatching { fetchHomeMatchesBody() }.getOrElse {
+                Log.w("AkSportsLiveProvider", "Home match refresh failed; retaining cached rows", it)
+                return@withLock staleRows ?: HomeMatchRows(emptyList(), emptyList())
+            }
+            if (body.isBlank()) {
+                return@withLock staleRows ?: HomeMatchRows(emptyList(), emptyList())
+            }
+
+            val liveMatches = parseMatchesResponse(body, "LIVE")
+                .filter { it.status == "LIVE" }
+                .also(::cacheMatchSources)
+                .sortedByDescending {
+                    it.title.contains("Chelsea", ignoreCase = true) ||
+                        it.league.contains("PREMIER LEAGUE", ignoreCase = true)
+                }
+            val allMatches = parseMatchesResponse(body, "UPCOMING").also(::cacheMatchSources)
+
+            liveMatches.forEach { persistedMatches[it.id] = it }
+            allMatches.forEach { persistedMatches[it.id] = it }
+
+            val liveIds = liveMatches.mapTo(HashSet()) { it.id }
+            val threeHoursAgo = now - (3 * 60 * 60 * 1000L)
+            val upcomingMatches = (allMatches + persistedMatches.values)
+                .filter {
+                    it.status != "LIVE" && it.id !in liveIds &&
+                        ((it.date ?: 0L) == 0L || (it.date ?: 0L) > threeHoursAgo)
+                }
+                .distinctBy { it.id }
+                .sortedBy { it.date ?: Long.MAX_VALUE }
+
+            HomeMatchRows(liveMatches, upcomingMatches).also {
+                homeMatchRowsCache = CachedHomeMatchRows(now, it)
+            }
+        }
+    }
+
     private suspend fun getAllMatches(): List<SportMatch> = withContext(Dispatchers.IO) {
         try {
             val body = fetchWithFallback("/api/v1/streams")
@@ -231,41 +288,9 @@ object AkSportsLiveProvider : IptvProvider {
         }
     }
 
-    suspend fun getLiveMatches(): List<SportMatch> = withContext(Dispatchers.IO) {
-        try {
-            val body = fetchWithFallback("/api/v1/streams")
-            if (body.isBlank()) {
-                Log.w("AkSportsLiveProvider", "getLiveMatches: Received empty body")
-                return@withContext emptyList()
-            }
-            parseMatchesResponse(body, "LIVE")
-                .filter { it.status == "LIVE" }
-                .also(::cacheMatchSources)
-                .sortedByDescending { it.title.contains("Chelsea", ignoreCase = true) || it.league.contains("PREMIER LEAGUE", ignoreCase = true) }
-        } catch (e: Exception) {
-            Log.e("AkSportsLiveProvider", "Error fetching live matches: ${e.message}")
-            emptyList()
-        }
-    }
+    suspend fun getLiveMatches(): List<SportMatch> = getHomeMatchRows().live
 
-    suspend fun getUpcomingMatches(): List<SportMatch> = coroutineScope {
-        val allDeferred = async { getAllMatches() }
-        val liveDeferred = async { getLiveMatches() }
-
-        val allMatches = allDeferred.await()
-        val liveMatches = liveDeferred.await()
-
-        allMatches.forEach { persistedMatches[it.id] = it }
-
-        val liveIds = liveMatches.map { it.id }.toSet()
-        val now = System.currentTimeMillis()
-        val threeHoursAgo = now - (3 * 60 * 60 * 1000)
-
-        (allMatches + persistedMatches.values)
-            .filter { it.status != "LIVE" && it.id !in liveIds && ((it.date ?: 0L) == 0L || (it.date ?: 0L) > threeHoursAgo) }
-            .distinctBy { it.id }
-            .sortedBy { it.date ?: Long.MAX_VALUE }
-    }
+    suspend fun getUpcomingMatches(): List<SportMatch> = getHomeMatchRows().upcoming
 
     private fun fetchWithFallback(vararg paths: String): String {
         val hosts = (listOf(activeHost) + FALLBACK_HOSTS).distinct()
@@ -292,7 +317,28 @@ object AkSportsLiveProvider : IptvProvider {
         return ""
     }
 
-    private fun executeRequest(url: String): String {
+    private fun fetchHomeMatchesBody(): String {
+        val hosts = (listOf(activeHost) + FALLBACK_HOSTS).distinct().take(2)
+        for (host in hosts) {
+            val url = if (host.endsWith("/")) {
+                "${host}api/v1/streams"
+            } else {
+                "$host/api/v1/streams"
+            }
+            try {
+                val result = executeRequest(url, homeMatchClient)
+                if (result.isNotBlank()) {
+                    if (activeHost != host) activeHost = host
+                    return result
+                }
+            } catch (e: Exception) {
+                Log.w("AkSportsLiveProvider", "Home match request failed for $host: ${e.message}")
+            }
+        }
+        return ""
+    }
+
+    private fun executeRequest(url: String, requestClient: OkHttpClient = client): String {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
@@ -300,7 +346,7 @@ object AkSportsLiveProvider : IptvProvider {
             .header("Referer", if (activeHost.endsWith("/")) activeHost else "$activeHost/")
             .header("User-Agent", com.nexastream.app.utils.NetworkClient.USER_AGENT)
             .build()
-        return client.newCall(request).execute().use { response ->
+        return requestClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body?.string().orEmpty()
         }
@@ -763,11 +809,17 @@ object AkSportsLiveProvider : IptvProvider {
         }
     }
 
+    private fun isSportsLegacy(id: String): Boolean {
+        if (!id.contains("|")) return false
+        val source = id.substringBefore("|").lowercase()
+        return source in listOf("admin", "strmfree", "streamfree", "streamed", "aksports", "ppv", "sports")
+    }
+
     fun ownsPlaybackId(id: String): Boolean =
         SportsPlaybackId.isEncoded(id) ||
-            SportsPlaybackId.isLegacy(id) ||
+            isSportsLegacy(id) ||
             id.startsWith("match-") ||
-            id.matches(Regex("^[a-z0-9-]+$"))
+            id.startsWith("aksports-")
 
     fun canResolvePlaybackId(id: String): Boolean =
         ownsPlaybackId(id) || sourceCache.containsKey(id)

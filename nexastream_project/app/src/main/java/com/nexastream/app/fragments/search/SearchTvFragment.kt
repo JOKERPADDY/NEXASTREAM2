@@ -53,38 +53,48 @@ class SearchTvFragment : Fragment() {
     private val appAdapter by lazy {
         AppAdapter().apply {
             onMovieClickListener = { movie ->
-                if (movie.providerName != UserPreferences.currentProvider.name) {
+                val pName = movie.providerName
+                if (!pName.isNullOrEmpty() && pName != UserPreferences.currentProvider.name) {
                     val prev = UserPreferences.currentProvider
-                    UserPreferences.getProviderByName(movie.providerName)?.let {
+                    UserPreferences.getProviderByName(pName)?.let {
                         UserPreferences.currentProvider = it
                         if (UserPreferences.previousProviderToRestore == null) {
                             UserPreferences.previousProviderToRestore = prev
                         }
-                        Toast.makeText(requireContext(), getString(R.string.switching_to_provider, movie.providerName), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), getString(R.string.switching_to_provider, pName), Toast.LENGTH_SHORT).show()
                     }
                 }
-                findNavController().navigate(
-                    SearchTvFragmentDirections.actionSearchToMovie(id = movie.id)
-                )
+                if (movie.id.isNotEmpty()) {
+                    runCatching {
+                        findNavController().navigate(
+                            SearchTvFragmentDirections.actionSearchToMovie(id = movie.id)
+                        )
+                    }
+                }
             }
             onTvShowClickListener = { tvShow ->
-                if (tvShow.providerName != UserPreferences.currentProvider.name) {
+                val pName = tvShow.providerName
+                if (!pName.isNullOrEmpty() && pName != UserPreferences.currentProvider.name) {
                     val prev = UserPreferences.currentProvider
-                    UserPreferences.getProviderByName(tvShow.providerName)?.let {
+                    UserPreferences.getProviderByName(pName)?.let {
                         UserPreferences.currentProvider = it
                         if (UserPreferences.previousProviderToRestore == null) {
                             UserPreferences.previousProviderToRestore = prev
                         }
-                        Toast.makeText(requireContext(), getString(R.string.switching_to_provider, tvShow.providerName), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), getString(R.string.switching_to_provider, pName), Toast.LENGTH_SHORT).show()
                     }
                 }
-                findNavController().navigate(
-                    SearchTvFragmentDirections.actionSearchToTvShow(
-                        id = tvShow.id,
-                        poster = tvShow.poster,
-                        banner = tvShow.banner,
-                    )
-                )
+                if (tvShow.id.isNotEmpty()) {
+                    runCatching {
+                        findNavController().navigate(
+                            SearchTvFragmentDirections.actionSearchToTvShow(
+                                id = tvShow.id,
+                                poster = tvShow.poster,
+                                banner = tvShow.banner,
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -210,8 +220,7 @@ class SearchTvFragment : Fragment() {
                 } else emptyList()
             }.collect { categories ->
                 if (viewModel.query.isEmpty() && categories.isNotEmpty()) {
-                    currentGridColumns = 1
-                    binding.vgvSearch.setNumColumns(currentGridColumns)
+                    updateGridColumns(1)
                     appAdapter.submitList(categories)
                 }
             }
@@ -440,9 +449,23 @@ class SearchTvFragment : Fragment() {
         }
     }
 
+    private fun updateGridColumns(newColumns: Int) {
+        if (currentGridColumns != newColumns) {
+            currentGridColumns = newColumns
+            binding.vgvSearch.post {
+                _binding?.vgvSearch?.let { grid ->
+                    runCatching {
+                        grid.setSelectedPosition(0)
+                        grid.setNumColumns(newColumns)
+                    }
+                }
+            }
+        }
+    }
+
     private fun displaySearch(list: List<AppAdapter.Item>, hasMore: Boolean) {
-        currentGridColumns = if (viewModel.query == "") 1 else 6
-        binding.vgvSearch.setNumColumns(currentGridColumns)
+        val targetColumns = if (viewModel.query == "") 1 else 6
+        updateGridColumns(targetColumns)
 
         appAdapter.submitList(list.onEach {
             when (it) {
@@ -498,8 +521,7 @@ class SearchTvFragment : Fragment() {
             }
         }
 
-        currentGridColumns = 1
-        binding.vgvSearch.setNumColumns(currentGridColumns)
+        updateGridColumns(1)
         appAdapter.submitList(categories)
         appAdapter.setOnLoadMoreListener(null)
     }

@@ -820,8 +820,15 @@ class TmdbProvider(override val language: String) : Provider {
             }.getOrElse { emptyList() }
         } else null
 
+        val musicExclusions = listOf("music", "song", "album", "concert", "remix", "mixtape", "official video", "lyric", "lirik", "bongo", "dance video", "skiza", "dj ")
         val items = (moviesDef.await() + tvDef.await() + swahiliDef.await() + (seeds?.await() ?: emptyList()))
             .filterIsInstance<com.nexastream.app.models.Show>()
+            .filter { show ->
+                val title = when (show) { is Movie -> show.title; is TvShow -> show.title; else -> "" }.lowercase()
+                val overview = when (show) { is Movie -> show.overview; is TvShow -> show.overview; else -> "" }?.lowercase().orEmpty()
+                val text = "$title $overview"
+                musicExclusions.none { text.contains(it) }
+            }
             .distinctBy { when (it) { is Movie -> "movie:${it.id}"; is TvShow -> "tv:${it.id}"; else -> it.id } }
 
         Category(name = name, list = items)
@@ -867,6 +874,14 @@ class TmdbProvider(override val language: String) : Provider {
         val isTv = try { 
             NexastreamApp.instance.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) 
         } catch (_: Exception) { false }
+
+        val sportsDeferred = async {
+            if (language.lowercase().startsWith("en")) {
+                runCatching {
+                    AkSportsLiveProvider.getHomeMatchRows()
+                }.getOrNull()
+            } else null
+        }
 
         val trendingDeferred = async {
             if (isTv) {
@@ -1055,6 +1070,24 @@ class TmdbProvider(override val language: String) : Provider {
                 list = trending.safeSubList(0, 5).mapNotNull { mapMulti(it) }
             )
         )
+
+        if (language.lowercase().startsWith("en")) {
+            val matchRows = sportsDeferred.await()
+            if (matchRows != null) {
+                val liveSportsMatches = matchRows.live
+                val upcomingSportsMatches = matchRows.upcoming
+                val combinedSportsMatches = (liveSportsMatches + upcomingSportsMatches).distinctBy { it.id }
+                if (combinedSportsMatches.isNotEmpty()) {
+                    AkSportsLiveProvider.prefetchResolverStreams(combinedSportsMatches.take(8))
+                    categories.add(
+                        Category(
+                            name = "Live Sports",
+                            list = combinedSportsMatches
+                        ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM }
+                    )
+                }
+            }
+        }
 
         categories.add(
             Category(

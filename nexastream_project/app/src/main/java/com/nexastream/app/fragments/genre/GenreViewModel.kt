@@ -9,6 +9,7 @@ import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.models.Genre
 import com.nexastream.app.models.Movie
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +63,10 @@ class GenreViewModel @Inject constructor(
                             else -> item
                         }
                     }
+                    // Keep category rows (used by the TV Kids and Anime layouts) in the genre state.
+                    val filteredMerged = ParentalControlUtils.filterItems(mergedShows)
                     State.SuccessLoading(
-                        genre = state.genre.copy(shows = mergedShows),
+                        genre = state.genre.copy(shows = filteredMerged),
                         hasMore = state.hasMore
                     )
                 }
@@ -103,13 +106,17 @@ class GenreViewModel @Inject constructor(
             }
 
             page = 1
+            val filteredShows = ParentalControlUtils.filterItems(genre.shows)
+            val filteredGenre = genre.copy(shows = filteredShows)
 
-            _state.emit(State.SuccessLoading(genre, genre.shows.isNotEmpty()))
+            _state.emit(State.SuccessLoading(filteredGenre, filteredShows.isNotEmpty()))
         } catch (e: Exception) {
             Log.e("GenreViewModel", "getGenre: ", e)
             runCatching {
-                val fallbackGenre = com.nexastream.app.providers.NexaHomeProvider.getGenre(id, 1)
-                _state.emit(State.SuccessLoading(fallbackGenre, fallbackGenre.shows.isNotEmpty()))
+                val rawFallback = com.nexastream.app.providers.NexaHomeProvider.getGenre(id, 1)
+                val filteredShows = ParentalControlUtils.filterItems(rawFallback.shows)
+                val fallbackGenre = rawFallback.copy(shows = filteredShows)
+                _state.emit(State.SuccessLoading(fallbackGenre, filteredShows.isNotEmpty()))
             }.getOrElse {
                 _state.emit(State.FailedLoading(e))
             }
@@ -129,13 +136,13 @@ class GenreViewModel @Inject constructor(
                 }
 
                 page += 1
+                val filteredNewShows = ParentalControlUtils.filterItems(genre.shows)
+                val combinedShows = currentState.genre.shows + filteredNewShows
 
                 _state.emit(
                     State.SuccessLoading(
-                        genre = currentState.genre.copy(
-                            shows = currentState.genre.shows + genre.shows
-                        ),
-                        hasMore = genre.shows.isNotEmpty(),
+                        genre = currentState.genre.copy(shows = combinedShows),
+                        hasMore = filteredNewShows.isNotEmpty(),
                     )
                 )
             } catch (e: Exception) {
@@ -145,10 +152,7 @@ class GenreViewModel @Inject constructor(
         }
     }
 
-    private suspend fun getGenreFromProvider(id: String, page: Int): Genre =
-        if (id.lowercase() in setOf("short_tv", "short_series", "shorts")) {
-            com.nexastream.app.providers.StreamsProvider.getGenre(id, page)
-        } else {
-            UserPreferences.currentProvider.getGenre(id, page)
-        }
+    private suspend fun getGenreFromProvider(id: String, page: Int): Genre {
+        return UserPreferences.currentProvider.getGenre(id, page)
+    }
 }

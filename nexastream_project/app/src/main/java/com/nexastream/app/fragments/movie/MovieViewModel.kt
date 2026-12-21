@@ -52,21 +52,31 @@ class MovieViewModel @Inject constructor(
         try {
             var movie = runCatching { UserPreferences.currentProvider.getMovie(id) }.getOrNull()
             if (movie == null || movie.title.isBlank()) {
-                for (provider in com.nexastream.app.providers.Provider.providers.keys) {
-                    if (provider == UserPreferences.currentProvider || provider == com.nexastream.app.providers.NexaHomeProvider) continue
-                    val res = runCatching { provider.getMovie(id) }.getOrNull()
+                val fallbackProviders = listOf(
+                    com.nexastream.app.providers.MovieBoxProvider,
+                    com.nexastream.app.providers.GengaProvider,
+                    com.nexastream.app.providers.NexaHomeProvider,
+                    com.nexastream.app.providers.SflixProvider
+                )
+                for (provider in fallbackProviders) {
+                    if (provider == UserPreferences.currentProvider) continue
+                    val res = runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(2_500) { provider.getMovie(id) }
+                    }.getOrNull()
                     if (res != null && res.title.isNotBlank()) {
-                        UserPreferences.currentProvider = provider
                         movie = res
                         break
                     }
                 }
             }
-            if (movie == null) {
-                movie = UserPreferences.currentProvider.getMovie(id)
+            var finalMovie = movie ?: UserPreferences.currentProvider.getMovie(id)
+
+            if (ParentalControlUtils.isParentalControlOrFamilyActive()) {
+                val filteredRecs = ParentalControlUtils.filterShows(finalMovie.recommendations)
+                finalMovie = finalMovie.copy(recommendations = filteredRecs)
             }
 
-            _state.emit(State.SuccessLoading(movie))
+            _state.emit(State.SuccessLoading(finalMovie))
         } catch (e: Exception) {
             Log.e("MovieViewModel", "getMovie: ", e)
             _state.emit(State.FailedLoading(e))

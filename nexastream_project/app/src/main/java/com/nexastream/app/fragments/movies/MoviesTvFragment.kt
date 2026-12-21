@@ -137,9 +137,16 @@ class MoviesTvFragment : Fragment() {
     private fun displayMovies(movies: List<Movie>, categories: List<Category>, hasMore: Boolean) {
         if (categories.isNotEmpty()) {
             binding.vgvMovies.setNumColumns(1)
-            categories.forEach { category ->
+            val updatedCategories = categories.toMutableList()
+            if (updatedCategories.none { it.name == Category.FEATURED || it.name.contains("Banner", ignoreCase = true) }) {
+                val firstList = updatedCategories.firstOrNull()?.list.orEmpty().take(10)
+                if (firstList.isNotEmpty()) {
+                    updatedCategories.add(0, Category(Category.FEATURED, firstList))
+                }
+            }
+            updatedCategories.forEach { category ->
                 category.itemSpacing = requireContext().resources.getDimension(R.dimen.movies_spacing).toInt()
-                category.itemType = if (category.name == Category.FEATURED) {
+                category.itemType = if (category.name == Category.FEATURED || category.name.contains("Banner", ignoreCase = true)) {
                     AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
                 } else {
                     AppAdapter.Type.CATEGORY_TV_ITEM
@@ -151,7 +158,7 @@ class MoviesTvFragment : Fragment() {
                     }
                 }
             }
-            appAdapter.submitList(categories)
+            appAdapter.submitList(updatedCategories)
         } else {
             binding.vgvMovies.setNumColumns(1)
             movies.forEach { it.itemType = AppAdapter.Type.MOVIE_TV_ITEM }

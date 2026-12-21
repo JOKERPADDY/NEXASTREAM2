@@ -257,8 +257,9 @@ class EpisodeViewHolder(
         binding.ivEpisodePoster.apply {
             clipToOutline = true
             loadEpisodePoster(episode) {
-                error(R.drawable.glide_fallback_cover)
-                fallback(R.drawable.glide_fallback_cover)
+                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.ic_launcher_foreground)
+                fallback(R.drawable.ic_launcher_foreground)
                 centerCrop()
                 transition(DrawableTransitionOptions.withCrossFade())
             }
@@ -608,8 +609,9 @@ class EpisodeViewHolder(
         binding.ivEpisodePoster.apply {
             clipToOutline = true
             loadEpisodePoster(episode) {
-                error(R.drawable.glide_fallback_cover)
-                fallback(R.drawable.glide_fallback_cover)
+                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.ic_launcher_foreground)
+                fallback(R.drawable.ic_launcher_foreground)
                 centerCrop()
                 transition(DrawableTransitionOptions.withCrossFade())
             }
@@ -753,9 +755,14 @@ class EpisodeViewHolder(
         val tvShow = episode.tvShow
         if (tvShow == null) {
             loadEpisodePoster(episode) {
-                error(R.drawable.glide_fallback_cover)
+                if (withFallback) {
+                    placeholder(R.drawable.ic_launcher_foreground)
+                    error(R.drawable.ic_launcher_foreground)
+                } else {
+                    error(R.drawable.glide_fallback_cover)
+                }
                 apply {
-                    if (withFallback) fallback(R.drawable.glide_fallback_cover)
+                    if (withFallback) fallback(R.drawable.ic_launcher_foreground)
                 }
                 centerCrop()
                 transition(DrawableTransitionOptions.withCrossFade())
@@ -764,9 +771,14 @@ class EpisodeViewHolder(
         }
 
         loadTvShowCardArtwork(tvShow) {
-            error(R.drawable.glide_fallback_cover)
+            if (withFallback) {
+                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.ic_launcher_foreground)
+            } else {
+                error(R.drawable.glide_fallback_cover)
+            }
             apply {
-                if (withFallback) fallback(R.drawable.glide_fallback_cover)
+                if (withFallback) fallback(R.drawable.ic_launcher_foreground)
             }
             centerCrop()
             transition(DrawableTransitionOptions.withCrossFade())

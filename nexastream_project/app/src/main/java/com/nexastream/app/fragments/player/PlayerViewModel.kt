@@ -10,6 +10,7 @@ import com.nexastream.app.providers.AkSportsLiveProvider
 import com.nexastream.app.providers.CdnLiveTvProvider
 import com.nexastream.app.providers.IptvProvider
 import com.nexastream.app.providers.Provider
+import com.nexastream.app.providers.StreamsProvider
 import com.nexastream.app.utils.EpisodeManager
 import com.nexastream.app.utils.OpenSubtitles
 import com.nexastream.app.utils.SubDL
@@ -116,6 +117,9 @@ class PlayerViewModel(
             if (AkSportsLiveProvider.ownsPlaybackId(initialId)) {
                 return AkSportsLiveProvider
             }
+            if (initialId.startsWith("cyweb_m_") || initialId.startsWith("cyweb_t_") || initialId.startsWith("cyweb_p_")) {
+                return com.nexastream.app.providers.CyWebProvider
+            }
             return UserPreferences.currentProvider
         }
 
@@ -128,13 +132,30 @@ class PlayerViewModel(
             val servers = activeProvider.getServers(id, videoType)
             if (servers.isEmpty()) throw Exception("No servers found")
 
-            val preferredName = UserPreferences.preferredServerName
-            val distinctServers = servers.distinctBy { if (it.name.isNotBlank()) it.name.uppercase().trim() else it.id }
+            val isStreamsProvider = activeProvider === StreamsProvider
+            val preferredName = UserPreferences.preferredServerName?.takeUnless { name ->
+                isStreamsProvider || Regex("""^\s*\d{3,4}p\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+            }
+            // STREAMS returns one URL per backend quality. Keep each response entry and
+            // preserve its quality ordering instead of collapsing or preferring an old 480p URL.
+            val distinctServers = if (isStreamsProvider) {
+                servers.distinctBy { it.id }
+            } else {
+                servers.distinctBy { if (it.name.isNotBlank()) it.name.uppercase().trim() else it.id }
+            }
             val finalServers = if (activeProvider is IptvProvider) {
                 distinctServers
             } else distinctServers.sortedWith { s1, s2 ->
                 val n1 = s1.name.uppercase()
                 val n2 = s2.name.uppercase()
+
+                if (isStreamsProvider) {
+                    val resolution1 = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE)
+                        .find(s1.name)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                    val resolution2 = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE)
+                        .find(s2.name)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                    if (resolution1 != resolution2) return@sortedWith resolution2.compareTo(resolution1)
+                }
                 
                 // 1. ABSOLUTE TOP PRIORITY: VixSrc (#1)
                 if (n1.contains("VIXSRC") && !n2.contains("VIXSRC")) return@sortedWith -1
@@ -196,7 +217,13 @@ class PlayerViewModel(
             }
 
             Log.d("PlayerViewModel", "Estrazione video completata con successo")
-            UserPreferences.preferredServerName = server.name
+            // Quality-specific STREAMS URLs are choices for this title, not a preferred
+            // server. Saving them globally can make a later session start at 480p.
+            if (activeProvider !== StreamsProvider &&
+                !Regex("""^\s*\d{3,4}p\b""", RegexOption.IGNORE_CASE).containsMatchIn(server.name)
+            ) {
+                UserPreferences.preferredServerName = server.name
+            }
             _state.emit(State.SuccessLoadingVideo(video, server))
         } catch (e: Exception) {
             Log.e("PlayerViewModel", "Errore estrazione video: ", e)

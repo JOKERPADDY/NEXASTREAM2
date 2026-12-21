@@ -60,13 +60,43 @@ interface StreamsApi {
     ): List<StreamsCaption>
 
     companion object {
-        private const val BASE_URL = "https://movie-box-sepia-six.vercel.app/"
+        private const val BASE_URL = "https://movie-box-gray-iota.vercel.app/"
 
         fun create(): StreamsApi {
+            val dispatcher = okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 20
+            }
+
+            val customDns = object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    return try {
+                        val addresses = okhttp3.Dns.SYSTEM.lookup(hostname)
+                        val isSinkholed = addresses.any {
+                            val addr = it.hostAddress
+                            addr.startsWith("64.29.") || addr.startsWith("216.198.") || addr.startsWith("0.0.0.0") || addr == "127.0.0.1"
+                        }
+                        if (isSinkholed && hostname.contains("vercel.app")) {
+                            listOf(java.net.InetAddress.getByName("76.76.21.21"))
+                        } else {
+                            addresses
+                        }
+                    } catch (e: Exception) {
+                        if (hostname.contains("vercel.app")) {
+                            listOf(java.net.InetAddress.getByName("76.76.21.21"))
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+            }
+
             val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
+                .dns(customDns)
+                .dispatcher(dispatcher)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val request = chain.request().newBuilder()
                         .header("Referer", "https://themoviebox.xyz/")

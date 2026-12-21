@@ -15,7 +15,9 @@ import com.nexastream.app.R
 import com.nexastream.app.adapters.AppAdapter
 import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.databinding.FragmentMoviesMobileBinding
+import com.nexastream.app.models.Category
 import com.nexastream.app.models.Movie
+import com.nexastream.app.models.TvShow
 import com.nexastream.app.providers.Provider
 import com.nexastream.app.ui.SpacingItemDecoration
 import com.nexastream.app.utils.UserPreferences
@@ -60,7 +62,7 @@ class MoviesMobileFragment : Fragment() {
                     }
                     MoviesViewModel.State.LoadingMore -> appAdapter.isLoading = true
                     is MoviesViewModel.State.SuccessLoading -> {
-                        displayMovies(state.movies, state.hasMore)
+                        displayMovies(state.movies, state.categories, state.hasMore)
                         appAdapter.isLoading = false
                         binding.isLoading.root.visibility = View.GONE
                     }
@@ -116,10 +118,47 @@ class MoviesMobileFragment : Fragment() {
         }
     }
 
-    private fun displayMovies(movies: List<Movie>, hasMore: Boolean) {
-        appAdapter.submitList(movies.onEach {
-            it.itemType = AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM
-        })
+    private fun displayMovies(movies: List<Movie>, categories: List<Category>, hasMore: Boolean) {
+        val itemSpacing = 8.dp(requireContext())
+        if (categories.isNotEmpty()) {
+            val mobileItems = categories.map { category ->
+                val isHero = category.name == Category.FEATURED || category.name.contains("banner", ignoreCase = true)
+                val itemType = if (isHero) AppAdapter.Type.CATEGORY_MOBILE_SWIPER else AppAdapter.Type.CATEGORY_MOBILE_ITEM
+                category.copy(
+                    list = category.list.map { show ->
+                        when (show) {
+                            is Movie -> show.copy(banner = show.banner?.takeIf { it.isNotBlank() } ?: show.poster).apply {
+                                this.itemType = if (isHero) AppAdapter.Type.MOVIE_SWIPER_MOBILE_ITEM else AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM
+                            }
+                            is TvShow -> show.copy(banner = show.banner?.takeIf { it.isNotBlank() } ?: show.poster).apply {
+                                this.itemType = if (isHero) AppAdapter.Type.TV_SHOW_SWIPER_MOBILE_ITEM else AppAdapter.Type.TV_SHOW_GRID_MOBILE_ITEM
+                            }
+                            else -> show
+                        }
+                    }
+                ).apply {
+                    this.itemType = itemType
+                    this.itemSpacing = itemSpacing
+                }
+            }
+            appAdapter.submitList(mobileItems)
+        } else {
+            val featuredList = movies.take(6).map {
+                it.copy(banner = it.banner?.takeIf { it.isNotBlank() } ?: it.poster).apply { this.itemType = AppAdapter.Type.MOVIE_SWIPER_MOBILE_ITEM }
+            }
+            val featuredCategory = Category(Category.FEATURED, featuredList).apply {
+                this.itemType = AppAdapter.Type.CATEGORY_MOBILE_SWIPER
+                this.itemSpacing = itemSpacing
+            }
+            val allCategoryItems = movies.map {
+                it.copy().apply { this.itemType = AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM }
+            }
+            val allCategory = Category("All Movies", allCategoryItems).apply {
+                this.itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM
+                this.itemSpacing = itemSpacing
+            }
+            appAdapter.submitList(listOf(featuredCategory, allCategory))
+        }
 
         if (hasMore) {
             appAdapter.setOnLoadMoreListener { viewModel.loadMoreMovies() }

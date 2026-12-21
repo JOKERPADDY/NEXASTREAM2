@@ -57,7 +57,6 @@ class SeasonViewModel @Inject constructor(
                     if (provider == UserPreferences.currentProvider || provider == com.nexastream.app.providers.NexaHomeProvider) continue
                     val res = runCatching { provider.getEpisodesBySeason(seasonId) }.getOrNull().orEmpty()
                     if (res.isNotEmpty()) {
-                        UserPreferences.currentProvider = provider
                         episodes = res
                         break
                     }

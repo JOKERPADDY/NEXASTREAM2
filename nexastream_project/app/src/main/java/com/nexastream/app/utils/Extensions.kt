@@ -362,24 +362,32 @@ operator fun <K, V> Map<out K, V>.plus(map: Map<out K, V>): Map<K, V> =
     LinkedHashMap(this).apply { putAll(map) }
 
 fun androidx.leanback.widget.VerticalGridView.setupFocusUpToTopNav(activity: android.app.Activity?) {
-    setOnKeyListener { _, keyCode, event ->
-        if (event.action == android.view.KeyEvent.ACTION_DOWN && keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) {
-            val focusedChild = focusedChild
-            if (focusedChild != null) {
-                val holder = getChildViewHolder(focusedChild)
-                if (holder != null && holder.adapterPosition <= 0) {
-                    val navMain = activity?.findViewById<android.view.View>(com.nexastream.app.R.id.nav_main)
-                    if (navMain != null) {
-                        return@setOnKeyListener navMain.requestFocus()
-                    }
-                }
-            } else {
-                val navMain = activity?.findViewById<android.view.View>(com.nexastream.app.R.id.nav_main)
-                if (navMain != null) {
-                    return@setOnKeyListener navMain.requestFocus()
-                }
-            }
+    setOnKeyInterceptListener { event ->
+        if (event.action != android.view.KeyEvent.ACTION_DOWN ||
+            event.keyCode != android.view.KeyEvent.KEYCODE_DPAD_UP
+        ) {
+            return@setOnKeyInterceptListener false
         }
-        false
+
+        var row: android.view.View? = findFocus()
+        while (row != null) {
+            val parent = row.parent as? android.view.View ?: break
+            if (parent === this) break
+            row = parent
+        }
+        val rowPosition = row?.let { getChildAdapterPosition(it) } ?: 0
+        if (rowPosition > 0) return@setOnKeyInterceptListener false
+
+        val navMain = activity?.findViewById<com.tanasi.navigation.widget.NavigationSlideView>(
+            com.nexastream.app.R.id.nav_main
+        ) ?: return@setOnKeyInterceptListener false
+
+        navMain.open()
+        val selectedItem = navMain.menuView.getChildAt(navMain.menuView.selectedItemPosition)
+        if (selectedItem?.requestFocus() == true) {
+            true
+        } else {
+            navMain.headerView?.requestFocus() ?: navMain.requestFocus()
+        }
     }
 }

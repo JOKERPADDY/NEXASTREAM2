@@ -15,6 +15,7 @@ import com.nexastream.app.models.TvShow
 import com.nexastream.app.models.XmlTvChannel
 import com.nexastream.app.providers.CdnLiveTvProvider
 import com.nexastream.app.providers.IptvOrgProvider
+import com.nexastream.app.utils.ParentalControlUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,14 +174,14 @@ class LiveGuideViewModel : ViewModel() {
             }
 
             if (fastChannels.isNotEmpty()) {
-                val distinctFast = fastChannels.distinctBy { it.id }
+                val distinctFast = ParentalControlUtils.filterItems(fastChannels.distinctBy { it.id }).filterIsInstance<TvShow>()
                 _state.update { it.copy(channels = distinctFast, loading = false, error = null) }
                 observePrograms(distinctFast)
             }
 
             runCatching { IptvOrgProvider.getGuideChannels() }
                 .onSuccess { iptvOrgChannels ->
-                    val combined = (fastChannels + iptvOrgChannels).distinctBy { it.id }
+                    val combined = ParentalControlUtils.filterItems((fastChannels + iptvOrgChannels).distinctBy { it.id }).filterIsInstance<TvShow>()
                     _state.update { it.copy(channels = combined, loading = false, error = null) }
                     observePrograms(combined)
                 }

@@ -74,9 +74,32 @@ data class StreamsHomeResponse(
 }
 
 data class StreamsCatalogResponse(
-    @SerializedName("items") val items: List<StreamsSubject>? = null,
+    @SerializedName("items") private val directItems: List<StreamsSubject>? = null,
+    @SerializedName("sections") val sections: List<StreamsHomeSection>? = null,
+    @SerializedName("banners") val banners: List<StreamsSubject>? = null,
     @SerializedName("next_page") val nextPage: Int? = null
-)
+) {
+    val items: List<StreamsSubject>
+        get() = (directItems.orEmpty().ifEmpty {
+            sections.orEmpty().flatMap { it.subjects.orEmpty() } + banners.orEmpty()
+        }).distinctBy { subject ->
+            subject.detailPath ?: subject.subjectId ?: "${subject.typeCode}:${subject.title}"
+        }
+
+    val operatingList: List<StreamsHomeSection>
+        get() = buildList {
+            addAll(sections.orEmpty())
+            banners?.takeIf { it.isNotEmpty() }?.let {
+                add(StreamsHomeSection(type = "BANNER", banner = StreamsBanner(it.map(::StreamsBannerItem))))
+            }
+        }
+
+    fun itemsFromSection(title: String): List<StreamsSubject> =
+        sections.orEmpty()
+            .firstOrNull { it.title.equals(title, ignoreCase = true) }
+            ?.subjects
+            .orEmpty()
+}
 
 data class StreamsSearchResponse(
     @SerializedName("items") val items: List<StreamsSubject>? = null,

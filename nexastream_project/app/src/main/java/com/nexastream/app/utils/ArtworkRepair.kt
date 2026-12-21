@@ -212,7 +212,8 @@ object ArtworkRepair {
     ) {
         if (hasUsableArtwork(currentMovie.poster, currentMovie.banner)) return
 
-        val lookupTitle = currentMovie.title.ifBlank { fallbackTitle.orEmpty() }
+        val rawTitle = currentMovie.title.ifBlank { fallbackTitle.orEmpty() }
+        val lookupTitle = rawTitle.replace(Regex("""\s*\([^\)]*\)"""), "").trim()
         if (lookupTitle.isBlank()) return
 
         val tmdbMovie = TmdbUtils.getMovie(lookupTitle, language = providerLanguage) ?: return
@@ -234,7 +235,8 @@ object ArtworkRepair {
     ) {
         if (hasUsableArtwork(currentTvShow.poster, currentTvShow.banner)) return
 
-        val lookupTitle = currentTvShow.title.ifBlank { fallbackTitle.orEmpty() }
+        val rawTitle = currentTvShow.title.ifBlank { fallbackTitle.orEmpty() }
+        val lookupTitle = rawTitle.replace(Regex("""\s*\([^\)]*\)"""), "").trim()
         if (lookupTitle.isBlank()) return
 
         val tmdbTvShow = TmdbUtils.getTvShow(lookupTitle, language = providerLanguage) ?: return
@@ -242,11 +244,15 @@ object ArtworkRepair {
             currentTvShow.poster = tmdbTvShow.poster
         }
         if (!isRemoteArtworkUrl(currentTvShow.banner) && isRemoteArtworkUrl(tmdbTvShow.banner)) {
-            currentTvShow.banner = tmdbTvShow.banner
+            currentTvShow.banner = tvShowBanner(tmdbTvShow)
         }
         if (currentTvShow.imdbId.isNullOrBlank()) {
             currentTvShow.imdbId = tmdbTvShow.imdbId
         }
+    }
+
+    private fun tvShowBanner(tmdbTvShow: TvShow): String? {
+        return if (isRemoteArtworkUrl(tmdbTvShow.banner)) tmdbTvShow.banner else tmdbTvShow.poster
     }
 
     private fun containsNotFound(error: GlideException?): Boolean {

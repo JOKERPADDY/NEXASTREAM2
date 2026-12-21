@@ -4,7 +4,9 @@ import com.nexastream.app.adapters.AppAdapter
 import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.models.Category
 import com.nexastream.app.models.Movie
+import com.nexastream.app.models.SportMatch
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.models.isLiveMatch
 import com.nexastream.app.providers.StreamsProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -137,10 +139,43 @@ object RecommendationEngine {
             categories.find { it.name.equals("Trending Today", ignoreCase = true) }
         } else null
 
-        // 2. Live Sports
-        val liveSports = categories.find { cat ->
-            cat.name.equals("Live Sports", ignoreCase = true) && cat != heroBanner
+        // 2. Live & Upcoming Sports (Unified row, live first)
+        val liveSportsCat = categories.find { cat ->
+            (cat.name.equals("Live Sports", ignoreCase = true) || cat.name.equals("Live Sports (CDN)", ignoreCase = true)) && cat != heroBanner
         }
+        val upcomingMatchesCat = categories.find { cat ->
+            (cat.name.equals("Upcoming Matches", ignoreCase = true) ||
+             cat.name.equals("Upcoming Sports", ignoreCase = true) ||
+             cat.name.equals("Upcoming & Recent", ignoreCase = true) ||
+             cat.name.equals("Daily Agenda", ignoreCase = true)) &&
+            cat != heroBanner && cat != liveSportsCat
+        }
+
+        val combinedSportsList = ((liveSportsCat?.list.orEmpty()) + (upcomingMatchesCat?.list.orEmpty()))
+            .distinctBy { item ->
+                when (item) {
+                    is SportMatch -> "sportmatch:${item.id}"
+                    is TvShow -> "tvshow:${item.id}"
+                    is Movie -> "movie:${item.id}"
+                    else -> item.hashCode().toString()
+                }
+            }
+            .sortedWith { a, b ->
+                val aLive = (a as? SportMatch)?.isLiveMatch == true
+                val bLive = (b as? SportMatch)?.isLiveMatch == true
+                when {
+                    aLive && !bLive -> -1
+                    !aLive && bLive -> 1
+                    else -> 0
+                }
+            }
+
+        val liveSports = if (combinedSportsList.isNotEmpty()) {
+            val baseCategory = liveSportsCat ?: upcomingMatchesCat
+            Category("Live Sports", combinedSportsList).apply {
+                itemType = baseCategory?.itemType ?: AppAdapter.Type.CATEGORY_MOBILE_ITEM
+            }
+        } else null
 
         // 3. Continue Watching
         val continueWatching = categories.find { cat ->
@@ -154,7 +189,7 @@ object RecommendationEngine {
              cat.name == "Recommended For You" ||
              cat.name.startsWith("Because You Watched", ignoreCase = true) ||
              cat.name == "⭐ Recommended Vibes") &&
-            cat != heroBanner && cat != liveSports
+            cat != heroBanner && cat != liveSportsCat && cat != upcomingMatchesCat
         }
 
         if (recommended == null && profile.totalInteractions > 0 && profile.genreWeights.isNotEmpty()) {
@@ -180,26 +215,18 @@ object RecommendationEngine {
             (cat.name.equals("Livestream", ignoreCase = true) ||
              cat.name.startsWith("Livestream", ignoreCase = true) ||
              cat.name.equals("CDN Live Channels", ignoreCase = true)) &&
-            cat != heroBanner && cat != liveSports && cat != recommended
-        }
-
-        // 6. Upcoming Matches
-        val upcomingMatches = categories.find { cat ->
-            (cat.name.equals("Upcoming Matches", ignoreCase = true) ||
-             cat.name.equals("Upcoming Sports", ignoreCase = true) ||
-             cat.name.equals("Upcoming & Recent", ignoreCase = true) ||
-             cat.name.equals("Daily Agenda", ignoreCase = true)) &&
-            cat != heroBanner && cat != liveSports && cat != recommended && cat != livestream
+            cat != heroBanner && cat != liveSportsCat && cat != upcomingMatchesCat && cat != recommended
         }
 
         val prioritySet = setOfNotNull(
             heroBanner,
             streamsTrending,
+            liveSportsCat,
+            upcomingMatchesCat,
             liveSports,
             continueWatching,
             recommended,
-            livestream,
-            upcomingMatches
+            livestream
         )
 
         val remaining = categories.filter { it !in prioritySet }
@@ -228,7 +255,6 @@ object RecommendationEngine {
         continueWatching?.let { result.add(it) }
         recommended?.let { result.add(it) }
         livestream?.let { result.add(it) }
-        upcomingMatches?.let { result.add(it) }
         result.addAll(sortedRemaining)
 
         return result.distinctBy { it.name }

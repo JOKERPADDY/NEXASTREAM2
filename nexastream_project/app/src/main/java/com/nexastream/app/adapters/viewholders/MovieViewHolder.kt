@@ -465,7 +465,9 @@ class MovieViewHolder(
         }
 
         binding.ivMoviePoster.loadMoviePoster(movie) {
-            fallback(R.drawable.glide_fallback_cover)
+            placeholder(R.drawable.ic_launcher_foreground)
+            error(R.drawable.ic_launcher_foreground)
+            fallback(R.drawable.ic_launcher_foreground)
             centerCrop()
             dontAnimate()
         }
@@ -598,7 +600,9 @@ class MovieViewHolder(
             }
         }
         binding.ivMoviePoster.loadMoviePoster(movie) {
-            fallback(R.drawable.glide_fallback_cover)
+            placeholder(R.drawable.ic_launcher_foreground)
+            error(R.drawable.ic_launcher_foreground)
+            fallback(R.drawable.ic_launcher_foreground)
             centerCrop()
             dontAnimate()
         }

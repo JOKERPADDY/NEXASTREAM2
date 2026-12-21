@@ -13,6 +13,7 @@ import com.nexastream.app.extractors.VidsrcRuExtractor
 import com.nexastream.app.extractors.VidsrcToExtractor
 import com.nexastream.app.extractors.VixSrcExtractor
 import com.nexastream.app.utils.TmdbUtils
+import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.models.Category
 import com.nexastream.app.models.Episode
 import com.nexastream.app.models.Genre
@@ -81,7 +82,7 @@ object MovieBoxProvider : Provider {
         } catch (e: Exception) {
             Log.e("MovieBoxProvider", "Error in getHome", e)
         }
-        return categories
+        return ParentalControlUtils.filterCategories(categories)
     }
 
     suspend fun getCategory(category: String, page: Int = 1): List<AppAdapter.Item> {
@@ -125,7 +126,8 @@ object MovieBoxProvider : Provider {
                 referer = "https://themoviebox.xyz/newWeb/searchResult?keyword=$query",
                 request = BffSearchRequest(keyword = query, page = page)
             )
-            response.data?.items?.mapNotNull { subjectToAppItem(it) }.orEmpty()
+            val items = response.data?.items?.mapNotNull { subjectToAppItem(it) }.orEmpty()
+            ParentalControlUtils.filterItems(items)
         } catch (e: Exception) {
             Log.e("MovieBoxProvider", "Error in search", e)
             emptyList()

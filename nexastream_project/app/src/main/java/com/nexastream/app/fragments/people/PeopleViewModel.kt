@@ -9,6 +9,7 @@ import com.nexastream.app.models.Movie
 import com.nexastream.app.models.People
 import com.nexastream.app.models.Show
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -50,9 +51,10 @@ class PeopleViewModel @Inject constructor(
                             else -> show
                         }
                     }
+                    val filteredFilmography = ParentalControlUtils.filterItems(mergedFilmography)
                     State.SuccessLoading(
                         people = state.people.copy(
-                            filmography = mergedFilmography
+                            filmography = filteredFilmography
                         ),
                         hasMore = state.hasMore
                     )
@@ -83,7 +85,9 @@ class PeopleViewModel @Inject constructor(
         try {
             val people = UserPreferences.currentProvider.getPeople(id, 1)
             page = 1
-            _state.emit(State.SuccessLoading(people, people.filmography.isNotEmpty()))
+            val filteredFilmography = ParentalControlUtils.filterItems(people.filmography)
+            val filteredPeople = people.copy(filmography = filteredFilmography)
+            _state.emit(State.SuccessLoading(filteredPeople, filteredFilmography.isNotEmpty()))
         } catch (e: Exception) {
             Log.e("PeopleViewModel", "getPeople: ", e)
             _state.emit(State.FailedLoading(e))
@@ -98,12 +102,14 @@ class PeopleViewModel @Inject constructor(
             try {
                 val people = UserPreferences.currentProvider.getPeople(id, page + 1)
                 page += 1
+                val filteredNewItems = ParentalControlUtils.filterItems(people.filmography)
+                val combinedFilmography = currentState.people.filmography + filteredNewItems
                 _state.emit(
                     State.SuccessLoading(
                         people = currentState.people.copy(
-                            filmography = currentState.people.filmography + people.filmography
+                            filmography = combinedFilmography
                         ),
-                        hasMore = people.filmography.isNotEmpty()
+                        hasMore = filteredNewItems.isNotEmpty()
                     )
                 )
             } catch (e: Exception) {

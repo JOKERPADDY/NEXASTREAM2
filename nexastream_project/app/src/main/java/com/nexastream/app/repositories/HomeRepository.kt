@@ -9,6 +9,7 @@ import com.nexastream.app.models.Show
 import com.nexastream.app.models.TvShow
 import com.nexastream.app.models.WatchItem
 import com.nexastream.app.providers.Provider
+import com.nexastream.app.providers.StreamsProvider
 import com.nexastream.app.adapters.AppAdapter
 import com.nexastream.app.utils.HomeCacheStore
 import com.nexastream.app.utils.UserDataCache
@@ -16,7 +17,6 @@ import com.nexastream.app.utils.UserDataCache.toCached
 import com.nexastream.app.utils.UserDataCache.toEpisode
 import com.nexastream.app.utils.UserDataCache.toMovie
 import com.nexastream.app.utils.UserDataCache.toTvShow
-import com.nexastream.app.utils.UserPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -75,14 +75,33 @@ class HomeRepository(
                 onPhase0 = { phase0Categories ->
                     if (phase0Categories.isNotEmpty()) {
                         emit(phase0Categories)
+                        HomeCacheStore.write(context, provider, phase0Categories)
                     }
                 },
                 onPhase1 = { phase1Categories ->
                     if (phase1Categories.isNotEmpty()) {
                         emit(phase1Categories)
+                        HomeCacheStore.write(context, provider, phase1Categories)
+                    }
+                },
+                onPhase2 = { phase2Categories ->
+                    if (phase2Categories.isNotEmpty()) {
+                        emit(phase2Categories)
+                        HomeCacheStore.write(context, provider, phase2Categories)
                     }
                 }
             )
+            if (fullCategories.isNotEmpty()) {
+                emit(fullCategories)
+                HomeCacheStore.write(context, provider, fullCategories)
+            }
+        } else if (provider === StreamsProvider) {
+            val fullCategories = StreamsProvider.getHomeProgressive { partialCategories ->
+                if (partialCategories.isNotEmpty()) {
+                    emit(partialCategories)
+                    HomeCacheStore.write(context, provider, partialCategories)
+                }
+            }
             if (fullCategories.isNotEmpty()) {
                 emit(fullCategories)
                 HomeCacheStore.write(context, provider, fullCategories)

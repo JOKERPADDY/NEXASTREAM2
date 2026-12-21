@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexastream.app.database.AppDatabase
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.providers.StreamsProvider
 import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserPreferences
 import com.nexastream.app.utils.ProviderChangeNotifier
@@ -72,16 +73,15 @@ class TvShowsViewModel @Inject constructor(
         _state.emit(State.Loading)
 
         try {
-            val genre = runCatching { UserPreferences.currentProvider.getGenre("tv_shows", 1) }.getOrNull()
-            val categories = genre?.shows?.filterIsInstance<com.nexastream.app.models.Category>().orEmpty()
+            val provider = UserPreferences.currentProvider
+            val genre = runCatching { provider.getGenre("tv_shows", 1) }.getOrNull()
+            val rawCategories = genre?.shows?.filterIsInstance<com.nexastream.app.models.Category>().orEmpty()
+            val categories = ParentalControlUtils.filterCategories(rawCategories)
 
             if (categories.isNotEmpty()) {
                 _state.emit(State.SuccessLoading(categories = categories, hasMore = false))
             } else {
-                val tvShows = ParentalControlUtils.filterItems(
-                    UserPreferences.currentProvider.getTvShows()
-                ).filterIsInstance<TvShow>()
-
+                val tvShows = ParentalControlUtils.filterItems(provider.getTvShows()).filterIsInstance<TvShow>()
                 page = 1
                 _state.emit(State.SuccessLoading(tvShows = tvShows, hasMore = tvShows.isNotEmpty()))
             }

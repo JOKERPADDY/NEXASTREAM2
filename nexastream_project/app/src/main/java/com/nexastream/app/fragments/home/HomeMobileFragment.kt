@@ -22,6 +22,8 @@ import com.nexastream.app.models.Episode
 import com.nexastream.app.models.Movie
 import com.nexastream.app.models.SportMatch
 import com.nexastream.app.models.TvShow
+import com.nexastream.app.providers.CyWebProvider
+import com.nexastream.app.providers.VipindiProvider
 import com.nexastream.app.repositories.HomeRepository
 import com.nexastream.app.ui.SpacingItemDecoration
 import com.nexastream.app.utils.CacheUtils
@@ -168,27 +170,34 @@ class HomeMobileFragment : Fragment() {
 
     private fun initializeHome() {
         val tabs = binding.root.findViewById<TabLayout>(R.id.tl_home_tabs)
-        tabs?.apply {
-            if (tabCount == 0) {
-                val isIptv = UserPreferences.currentProvider is com.nexastream.app.providers.IptvProvider
-                if (!isIptv) {
-                    addTab(newTab().setText("Recommended"))
-                    addTab(newTab().setText("Movies"))
-                    addTab(newTab().setText("Series"))
-                    addTab(newTab().setText("Kids"))
-                    addTab(newTab().setText("Anime"))
-                } else {
-                    addTab(newTab().setText("All Live"))
-                }
-            }
+        val isSingleFeed = isSingleFeedProvider()
 
-            addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: TabLayout.Tab?) {
-                    filterAndDisplayHome(tab?.position ?: 0)
+        if (isSingleFeed) {
+            tabs?.visibility = View.GONE
+        } else {
+            tabs?.visibility = View.VISIBLE
+            tabs?.apply {
+                if (tabCount == 0) {
+                    val isIptv = UserPreferences.currentProvider is com.nexastream.app.providers.IptvProvider
+                    if (!isIptv) {
+                        addTab(newTab().setText("Recommended"))
+                        addTab(newTab().setText("Movies"))
+                        addTab(newTab().setText("Series"))
+                        addTab(newTab().setText("Kids"))
+                        addTab(newTab().setText("Anime"))
+                    } else {
+                        addTab(newTab().setText("All Live"))
+                    }
                 }
-                override fun onTabUnselected(tab: TabLayout.Tab?) {}
-                override fun onTabReselected(tab: TabLayout.Tab?) {}
-            })
+
+                addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+                    override fun onTabSelected(tab: TabLayout.Tab?) {
+                        filterAndDisplayHome(tab?.position ?: 0)
+                    }
+                    override fun onTabUnselected(tab: TabLayout.Tab?) {}
+                    override fun onTabReselected(tab: TabLayout.Tab?) {}
+                })
+            }
         }
 
         binding.rvHome.apply {
@@ -346,34 +355,49 @@ class HomeMobileFragment : Fragment() {
         binding.ivHomeBackground.visibility = View.GONE
     }
 
+    private fun isSingleFeedProvider(): Boolean {
+        val p = UserPreferences.currentProvider
+        return p is VipindiProvider ||
+                p is CyWebProvider ||
+                p.name.contains("Vipindi", ignoreCase = true) ||
+                p.name.contains("CyWeb", ignoreCase = true)
+    }
+
     private fun displayHome(categories: List<Category>) {
         this.allCategories = categories
         val tabs = binding.root.findViewById<TabLayout>(R.id.tl_home_tabs)
-        tabs?.apply {
-            val isIptv = UserPreferences.currentProvider is com.nexastream.app.providers.IptvProvider
-            val currentTabText = if (tabCount > 0) getTabAt(0)?.text?.toString() else null
-            
-            val needsRebuild = if (isIptv) {
-                currentTabText == "Recommended" || tabCount != categories.size + 1
-            } else {
-                currentTabText == "All Live" || tabCount != 5
-            }
-            
-            if (needsRebuild) {
-                removeAllTabs()
-                if (isIptv) {
-                    addTab(newTab().setText("All Live"))
-                    categories.forEach { addTab(newTab().setText(it.name)) }
+        val isSingleFeed = isSingleFeedProvider()
+
+        if (isSingleFeed) {
+            tabs?.visibility = View.GONE
+        } else {
+            tabs?.visibility = View.VISIBLE
+            tabs?.apply {
+                val isIptv = UserPreferences.currentProvider is com.nexastream.app.providers.IptvProvider
+                val currentTabText = if (tabCount > 0) getTabAt(0)?.text?.toString() else null
+                
+                val needsRebuild = if (isIptv) {
+                    currentTabText == "Recommended" || tabCount != categories.size + 1
                 } else {
-                    addTab(newTab().setText("Recommended"))
-                    addTab(newTab().setText("Movies"))
-                    addTab(newTab().setText("Series"))
-                    addTab(newTab().setText("Kids"))
-                    addTab(newTab().setText("Anime"))
+                    currentTabText == "All Live" || tabCount != 5
+                }
+                
+                if (needsRebuild) {
+                    removeAllTabs()
+                    if (isIptv) {
+                        addTab(newTab().setText("All Live"))
+                        categories.forEach { addTab(newTab().setText(it.name)) }
+                    } else {
+                        addTab(newTab().setText("Recommended"))
+                        addTab(newTab().setText("Movies"))
+                        addTab(newTab().setText("Series"))
+                        addTab(newTab().setText("Kids"))
+                        addTab(newTab().setText("Anime"))
+                    }
                 }
             }
         }
-        filterAndDisplayHome(tabs?.selectedTabPosition ?: 0)
+        filterAndDisplayHome(if (isSingleFeed) 0 else (tabs?.selectedTabPosition ?: 0))
     }
 
     private fun updateProviderLogo() {
@@ -392,8 +416,11 @@ class HomeMobileFragment : Fragment() {
 
     private fun filterAndDisplayHome(tabIndex: Int) {
         val isIptv = UserPreferences.currentProvider is com.nexastream.app.providers.IptvProvider
+        val isSingleFeed = isSingleFeedProvider()
 
-        val filtered = if (isIptv) {
+        val filtered = if (isSingleFeed) {
+            allCategories
+        } else if (isIptv) {
             if (tabIndex == 0) {
                 allCategories
             } else {
@@ -402,35 +429,34 @@ class HomeMobileFragment : Fragment() {
             }
         } else {
             val kidsCategories = listOf(
-                "Kids Banner", "Kids & Family", "Cartoon Movies", "CartoonMovies", "Cartoon Series",
+                "Kids Banner", "Kids & Family", "All Kids", "PAW Patrol", "Cartoon Movies", "CartoonMovies", "Cartoon Series",
                 "Baby", "Age 2-6", "Pixar", "Pixar Studio", "DreamWorks", "DreamWorks Studio", "Blue Sky Studios", "BlueSky Studios", "Bluesky Studios",
-                "Illumination", "Illumination Studio", "Toys", "Kung Fu Panda", "Cars", "Frozen", "Minions", "Peppa Pig"
+                "Illumination", "Illumination Studio", "Disney's Animated Classics", "Disney Classics", "Toys", "Kung Fu Panda", "Cars", "Frozen", "Minions", "Peppa Pig"
             )
             val animeCategories = listOf(
-                "Anime Banner", "Anime Universe", "Anime Movies", "Japanese Anime", "Western Anime",
-                "European & American Anime", "American Anime", "Age 7-12", "Dragon Ball", "Naruto", "One Piece"
+                "Anime Banner", "All Anime", "Anime", "Anime Universe", "Anime Movies", "Japanese Anime", "Western Anime",
+                "European and American Anime", "European & American Anime", "American Anime", "Age 7-12", "Dragon Ball", "Naruto", "One Piece"
             )
             val moviesCategories = listOf(
-                "Movies Banner", "Trending Movies", "Top Rated Movies", "Upcoming Movies",
-                "Latest Movies", "All Cinema", "Netflix Movies", "Disney+ Movies", "Disney+", "Paramount+ Movies", "Paramount+",
-                "Action Movies", "Crime Movies", "Drama Movies", "Adventure Movies", "Comedy Movies",
-                "Thriller Movies", "Romance Movies", "Sci-Fi Movies", "Documentary Movies",
-                "Horror Movies", "Fantasy Movies", "Family Movies", "History Movies",
-                "Mystery Movies", "War Movies", "Biography Movies", "Sport Movies", "Western Movies", "Teen Romance Movies",
-                "🎬 Nollywood Movies", "Nollywood Movies",
-                "🌍 Kenyan Movies & Series", "Kenyan Movies & Series", "🌍 Kenyan Series", "Kenyan Series", "Kenyan Series & Movies",
-                "All Movies", "Top Movies", "At Cinema"
+                "Movies Banner", "All Movies", "All Cinema", "At Cinema", "Latest Movies", "Trending Movies", "Top Rated Movies", "Upcoming Movies",
+                "Teen Romance", "Teen Romance Movies", "South Africa", "South Africa Movies",
+                "Netflix Movies", "NETFLIX", "Disney+ Movies", "Disney+", "Paramount+ Movies", "Paramount+",
+                "Action", "Action Movies", "Crime", "Crime Movies", "Drama", "Drama Movies", "Adventure", "Adventure Movies",
+                "Comedy", "Comedy Movies", "Thriller", "Thriller Movies", "Romance", "Romance Movies",
+                "Sci-Fi", "Sci-Fi Movies", "Documentary", "Documentary Movies", "Horror", "Horror Movies",
+                "Fantasy", "Fantasy Movies", "Family", "Family Movies", "History", "History Movies",
+                "Mystery", "Mystery Movies", "War", "War Movies", "Biography", "Biography Movies", "Western", "Western Movies",
+                "🎬 Nollywood Movies", "Nollywood Movies", "All Movies", "Top Movies", "At Cinema"
             )
             val seriesCategories = listOf(
-                "Series Banner", "Trending Series", "Top Rated TV Shows", "Top Rated TV Show",
-                "New Season and Episode", "Netflix Series", "Prime Video Series", "Prime Video", "Disney+ Series",
-                "Max Series", "Paramount+ Series", "Apple TV Series", "Apple TV", "Hulu Series", "Hulu",
-                "Action & Adventure Series", "Action & Adventure", "Comedy Series", "Crime Series", "Teen Romance Series", "Teen Romance",
-                "Documentary Series", "Drama Series", "Family Series", "Sci-Fi & Fantasy Series",
+                "Series Banner", "All Series", "All TV Shows", "Trending Series", "Top Rated TV Shows", "Top Rated TV Show",
+                "New Season and Episode", "New Season & Episode", "Teen Romance Series", "Teen Romance", "South Africa Series", "South Africa",
+                "Netflix Series", "NETFLIX", "Prime Video Series", "Prime Video", "Disney+ Series", "Disney+",
+                "Max Series", "MAX", "Paramount+ Series", "Paramount+", "Apple TV Series", "Apple TV", "Hulu Series", "Hulu",
+                "Action Series", "Adventure Series", "Action & Adventure Series", "Action & Adventure", "Comedy Series", "Crime Series",
+                "Documentary Series", "Drama Series", "Family Series", "Fantasy Series", "Sci-Fi & Fantasy Series",
                 "History Series", "Horror Series", "Mystery Series", "Romance Series",
-                "Thriller Series", "War & Politics Series", "Biography Series", "Reality TV", "Reality Series", "Sport Series", "Western Series",
-                "🌍 Kenyan Movies & Series", "Kenyan Movies & Series", "🌍 Kenyan Series", "Kenyan Series", "Kenyan Series & Movies",
-                "All TV Shows", "Top TV Shows", "New Season & Episode", "Musical Series"
+                "Thriller Series", "War Series", "War & Politics Series", "Biography Series", "Sci-Fi Series", "Reality TV", "Reality Series", "Sport Series", "Musical Series", "Western Series"
             )
 
             fun isLiveCategory(name: String): Boolean {
@@ -440,37 +466,42 @@ class HomeMobileFragment : Fragment() {
 
             when (tabIndex) {
                 1 -> allCategories.mapNotNull { cat ->
-                    if (isLiveCategory(cat.name)) return@mapNotNull null
-                    if (cat.name in moviesCategories || cat.name.contains("Movie", ignoreCase = true) || cat.name.contains("Cinema", ignoreCase = true) || cat.name.contains("Film", ignoreCase = true)) {
-                        cat
-                    } else if (cat.name == "✨ Recommended For You" || cat.name == "Recommended For You" || cat.name == "Trending Today" || cat.name == Category.FAVORITE_MOVIES) {
-                        val moviesOnly = cat.list.filterIsInstance<Movie>()
-                        if (moviesOnly.isNotEmpty()) cat.copy(list = moviesOnly) else null
-                    } else if (cat.list.isNotEmpty() && cat.list.all { it is Movie }) {
-                        cat
-                    } else null
+                    val nameLower = cat.name.lowercase()
+                    if (isLiveCategory(cat.name) || nameLower.contains("series") || nameLower.contains("tv") || nameLower.contains("show") || nameLower.contains("anime") || nameLower.contains("kids") || nameLower.contains("cartoon")) {
+                        return@mapNotNull null
+                    }
+                    val moviesOnly = cat.list.filterIsInstance<Movie>()
+                    if (moviesOnly.isNotEmpty()) {
+                        cat.copy(list = moviesOnly)
+                    } else {
+                        null
+                    }
                 }
                 2 -> allCategories.mapNotNull { cat ->
-                    if (isLiveCategory(cat.name)) return@mapNotNull null
-                    if (cat.name in seriesCategories || cat.name.contains("Series", ignoreCase = true) || cat.name.contains("TV", ignoreCase = true) || cat.name.contains("Show", ignoreCase = true)) {
-                        cat
-                    } else if (cat.name == "✨ Recommended For You" || cat.name == "Recommended For You" || cat.name == "Trending Today" || cat.name == Category.FAVORITE_TV_SHOWS) {
-                        val tvOnly = cat.list.filterIsInstance<TvShow>()
-                        if (tvOnly.isNotEmpty()) cat.copy(list = tvOnly) else null
-                    } else if (cat.list.isNotEmpty() && cat.list.all { it is TvShow }) {
-                        cat
-                    } else null
+                    val nameLower = cat.name.lowercase()
+                    if (isLiveCategory(cat.name) || (nameLower.contains("movie") && !nameLower.contains("series")) || nameLower.contains("cinema") || nameLower.contains("film")) {
+                        return@mapNotNull null
+                    }
+                    val tvOnly = cat.list.filterIsInstance<TvShow>()
+                    if (tvOnly.isNotEmpty()) {
+                        cat.copy(list = tvOnly)
+                    } else {
+                        null
+                    }
                 }
-                3 -> allCategories.filter { cat ->
-                    !isLiveCategory(cat.name) && (cat.name in kidsCategories || cat.name.contains("Kids", ignoreCase = true) || cat.name.contains("Cartoon", ignoreCase = true))
+                3 -> {
+                    allCategories.filter { cat ->
+                        !isLiveCategory(cat.name) && (cat.name.contains("Kids", ignoreCase = true) || cat.name.contains("Cartoon", ignoreCase = true) || cat.name.contains("Animation", ignoreCase = true) || cat.name.contains("Family", ignoreCase = true))
+                    }
                 }
-                4 -> allCategories.filter { cat ->
-                    !isLiveCategory(cat.name) && (cat.name in animeCategories || cat.name.contains("Anime", ignoreCase = true))
+                4 -> {
+                    allCategories.filter { cat ->
+                        !isLiveCategory(cat.name) && cat.name.contains("Anime", ignoreCase = true)
+                    }
                 }
                 else -> allCategories.filter { cat ->
-                    cat.name == "Movies Banner" ||
                     cat.name == "Series Banner" ||
-                    cat.name.endsWith("Banner", ignoreCase = true) ||
+                    (cat.name.endsWith("Banner", ignoreCase = true) && !cat.name.equals("Movies Banner", ignoreCase = true)) ||
                     cat.name == Category.FEATURED ||
                     cat.name.isEmpty() ||
                     cat.name == "Teen Romance" ||
@@ -503,7 +534,7 @@ class HomeMobileFragment : Fragment() {
                                             category.itemType == AppAdapter.Type.CATEGORY_MOBILE_SWIPER
                     val isSwiper = index == 0 && isBannerCategory && UserPreferences.currentProvider !is com.nexastream.app.providers.IptvProvider
                     
-                    val itemsToProcess = if (isSwiper) category.list.take(4) else category.list
+                    val itemsToProcess = if (isSwiper) category.list.take(5) else category.list
                     val clonedList = itemsToProcess.map { show ->
                         if (isSwiper) {
                             when (show) {
@@ -534,7 +565,7 @@ class HomeMobileFragment : Fragment() {
                     }
 
                     category.copy(list = clonedList).apply {
-                        itemSpacing = 10.dp(requireContext())
+                        itemSpacing = 8.dp(requireContext())
                         itemType = if (isSwiper) AppAdapter.Type.CATEGORY_MOBILE_SWIPER else AppAdapter.Type.CATEGORY_MOBILE_ITEM
                     }
                 }

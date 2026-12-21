@@ -998,6 +998,15 @@ class SettingsMobileFragment : PreferenceFragmentCompat() {
             true
         }
 
+        findPreference<SwitchPreferenceCompat>("FAMILY_MODE")?.apply {
+            isChecked = UserPreferences.familyMode
+            setOnPreferenceChangeListener { _, newValue ->
+                UserPreferences.familyMode = newValue as Boolean
+                ProviderChangeNotifier.notifyProviderChanged()
+                true
+            }
+        }
+
         updateParentalControlPreferenceState()
         updateDownloadPreferenceState()
     }
@@ -1126,6 +1135,8 @@ class SettingsMobileFragment : PreferenceFragmentCompat() {
                 else -> getString(R.string.settings_parental_unlock_summary)
             }
         }
+
+        findPreference<SwitchPreferenceCompat>("FAMILY_MODE")?.isChecked = UserPreferences.familyMode
     }
 
     private fun changeParentalSettingWithPinCheck(onVerified: () -> Unit) {

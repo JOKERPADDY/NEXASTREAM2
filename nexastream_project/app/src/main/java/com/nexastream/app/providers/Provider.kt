@@ -111,7 +111,9 @@ interface Provider {
             FilmPalastProvider to ProviderSupport(movies = true, tvShows = false),
             LocalIptvProvider to ProviderSupport(movies = false, tvShows = true),
             PatrickTvProvider to ProviderSupport(movies = false, tvShows = true),
-            MagisProvider to ProviderSupport(movies = true, tvShows = true)
+            MagisProvider to ProviderSupport(movies = true, tvShows = true),
+            CyWebProvider to ProviderSupport(movies = true, tvShows = true),
+            VipindiProvider to ProviderSupport(movies = true, tvShows = true)
             // TmdbProvider to ProviderSupport(movies = true, tvShows = true) // TmdbProvider is a special case with language parameter
         )
 

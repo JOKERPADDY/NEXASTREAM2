@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -39,7 +40,7 @@ object UserPreferences {
     private const val DEFAULT_STREAMINGCOMMUNITY_DOMAIN = "streamingunity.dog"
     private const val DEFAULT_CUEVANA_DOMAIN = "cuevana.gs"
     private const val DEFAULT_POSEIDON_DOMAIN = "www.poseidonhd2.co"
-    private const val DEFAULT_STREAM_RESOLVER_URL = "https://streamed-pk-resolver-5rlc.vercel.app/"
+    private const val DEFAULT_STREAM_RESOLVER_URL = "https://streamed-pk-resolver-nine.vercel.app/"
 
     const val PROVIDER_URL = "URL"
     const val PROVIDER_LOGO = "LOGO"
@@ -71,18 +72,20 @@ object UserPreferences {
         val jsonString = Key.PROVIDER_CACHE.getString() ?: "{}"
         providerCache = runCatching { JSONObject(jsonString) }.getOrDefault(JSONObject())
         
-        // Keep the TV experience unchanged; use STREAMS by default on fresh mobile installs.
-        if (Key.CURRENT_PROVIDER.getString().isNullOrEmpty()) {
-            val defaultProvider = if (
-                BuildConfig.APP_LAYOUT == "tv" ||
+        // Default provider: TMDb (English) on TV, STREAMS on mobile.
+        val isTvDevice = BuildConfig.APP_LAYOUT == "tv" ||
                 context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-            ) {
-                NexaHomeProvider
-            } else {
-                StreamsProvider
-            }
+
+        val currentProviderName = Key.CURRENT_PROVIDER.getString()
+        if (currentProviderName.isNullOrEmpty()) {
+            val defaultProvider = if (isTvDevice) TmdbProvider("en") else StreamsProvider
             Key.CURRENT_PROVIDER.setString(defaultProvider.name)
             cachedProvider = defaultProvider
+        } else if (isTvDevice && (currentProviderName == "HOME" || currentProviderName == StreamsProvider.name) && Key.MIGRATED_TV_TMDB_DEFAULT.getBoolean() != true) {
+            val defaultTvProvider = TmdbProvider("en")
+            Key.CURRENT_PROVIDER.setString(defaultTvProvider.name)
+            cachedProvider = defaultTvProvider
+            Key.MIGRATED_TV_TMDB_DEFAULT.setBoolean(true)
         }
     }
 
@@ -94,11 +97,18 @@ object UserPreferences {
     var currentProvider: Provider
         get() {
             cachedProvider?.let { return it }
+            val isTvDevice = try {
+                BuildConfig.APP_LAYOUT == "tv" ||
+                        NexastreamApp.instance.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+            } catch (_: Exception) { false }
+
+            val defaultProviderForDevice = if (isTvDevice) TmdbProvider("en") else StreamsProvider
+
             val providerName = Key.CURRENT_PROVIDER.getString() ?: run {
-                cachedProvider = MovieBoxProvider
-                return MovieBoxProvider
+                cachedProvider = defaultProviderForDevice
+                return defaultProviderForDevice
             }
-            val resolved = getProviderByName(providerName) ?: MovieBoxProvider
+            val resolved = getProviderByName(providerName) ?: defaultProviderForDevice
             cachedProvider = resolved
             return resolved
         }
@@ -727,7 +737,9 @@ object UserPreferences {
         LAST_UPDATE_CHECK_MILLIS,
         DOWNLOAD_WIFI_ONLY,
         MAX_PARALLEL_DOWNLOADS,
-        PREFERRED_DOWNLOAD_QUALITY;
+        PREFERRED_DOWNLOAD_QUALITY,
+        MIGRATED_TV_DEFAULT_PROVIDER,
+        MIGRATED_TV_TMDB_DEFAULT;
 
         fun getStringSet(): Set<String>? = if (::prefs.isInitialized) {
             when {

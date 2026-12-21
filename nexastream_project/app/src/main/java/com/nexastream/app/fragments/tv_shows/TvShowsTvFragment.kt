@@ -138,9 +138,16 @@ class TvShowsTvFragment : Fragment() {
     private fun displayTvShows(tvShows: List<TvShow>, categories: List<Category>, hasMore: Boolean) {
         if (categories.isNotEmpty()) {
             binding.vgvTvShows.setNumColumns(1)
-            categories.forEach { category ->
+            val updatedCategories = categories.toMutableList()
+            if (updatedCategories.none { it.name == Category.FEATURED || it.name.contains("Banner", ignoreCase = true) }) {
+                val firstList = updatedCategories.firstOrNull()?.list.orEmpty().take(10)
+                if (firstList.isNotEmpty()) {
+                    updatedCategories.add(0, Category(Category.FEATURED, firstList))
+                }
+            }
+            updatedCategories.forEach { category ->
                 category.itemSpacing = requireContext().resources.getDimension(R.dimen.tv_shows_spacing).toInt()
-                category.itemType = if (category.name == Category.FEATURED) {
+                category.itemType = if (category.name == Category.FEATURED || category.name.contains("Banner", ignoreCase = true)) {
                     AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
                 } else {
                     AppAdapter.Type.CATEGORY_TV_ITEM
@@ -152,7 +159,7 @@ class TvShowsTvFragment : Fragment() {
                     }
                 }
             }
-            appAdapter.submitList(categories)
+            appAdapter.submitList(updatedCategories)
         } else {
             binding.vgvTvShows.setNumColumns(1)
             tvShows.forEach { it.itemType = AppAdapter.Type.TV_SHOW_TV_ITEM }

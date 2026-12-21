@@ -145,6 +145,92 @@ open class GenreMobileFragment : Fragment() {
         }
     }
 
+    private fun isMobileCatalogGenre(): Boolean = args.id.lowercase() in setOf(
+        "kids",
+        "anime",
+        "tmdb_kids_family",
+        "tmdb_anime_universe",
+        "streams_kids",
+        "streams_anime",
+    )
+
+    private fun isMobileHeroCategory(category: Category): Boolean =
+        category.name.isBlank() ||
+            category.name.contains("banner", ignoreCase = true) ||
+            category.name.contains("featured", ignoreCase = true) ||
+            category.itemType == AppAdapter.Type.CATEGORY_MOBILE_SWIPER ||
+            category.itemType == AppAdapter.Type.CATEGORY_TV_COMPOSITE_HERO
+
+    private fun buildMobileCatalogItems(genre: Genre): List<AppAdapter.Item> {
+        val itemSpacing = 8.dp(requireContext())
+        val mobileItems = genre.shows.map { item ->
+            when (item) {
+                is Category -> {
+                    val isHero = isMobileHeroCategory(item)
+                    val itemType = if (isHero) {
+                        AppAdapter.Type.CATEGORY_MOBILE_SWIPER
+                    } else {
+                        AppAdapter.Type.CATEGORY_MOBILE_ITEM
+                    }
+                    item.copy(
+                        list = item.list.map { child ->
+                            when (child) {
+                                is Movie -> child.copy(banner = child.banner?.takeIf { it.isNotBlank() } ?: child.poster).apply {
+                                    this.itemType = if (isHero) AppAdapter.Type.MOVIE_SWIPER_MOBILE_ITEM
+                                    else AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM
+                                }
+                                is TvShow -> child.copy(banner = child.banner?.takeIf { it.isNotBlank() } ?: child.poster).apply {
+                                    this.itemType = if (isHero) AppAdapter.Type.TV_SHOW_SWIPER_MOBILE_ITEM
+                                    else AppAdapter.Type.TV_SHOW_GRID_MOBILE_ITEM
+                                }
+                                else -> child
+                            }
+                        }
+                    ).apply {
+                        this.itemType = itemType
+                        this.itemSpacing = itemSpacing
+                        selectedIndex = item.selectedIndex
+                    }
+                }
+                is Movie -> item.copy().apply { itemType = AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM }
+                is TvShow -> item.copy().apply { itemType = AppAdapter.Type.TV_SHOW_GRID_MOBILE_ITEM }
+                else -> item
+            }
+        }.toMutableList()
+
+        val categories = mobileItems.filterIsInstance<Category>()
+        // The Kids/Anime catalog currently returns sections without a banners array.
+        if (categories.isNotEmpty() && categories.none(::isMobileHeroCategory)) {
+            val featuredItems = categories.flatMap { it.list }
+                .distinctBy { item ->
+                    when (item) {
+                        is Movie -> "movie:${item.id}"
+                        is TvShow -> "series:${item.id}"
+                        else -> "${item.javaClass.name}:${item.hashCode()}"
+                    }
+                }
+                .take(4)
+                .map { item ->
+                    when (item) {
+                        is Movie -> item.copy(banner = item.banner?.takeIf { it.isNotBlank() } ?: item.poster).apply { itemType = AppAdapter.Type.MOVIE_SWIPER_MOBILE_ITEM }
+                        is TvShow -> item.copy(banner = item.banner?.takeIf { it.isNotBlank() } ?: item.poster).apply { itemType = AppAdapter.Type.TV_SHOW_SWIPER_MOBILE_ITEM }
+                        else -> item
+                    }
+                }
+            if (featuredItems.isNotEmpty()) {
+                mobileItems.add(
+                    0,
+                    Category(Category.FEATURED, featuredItems).apply {
+                        itemType = AppAdapter.Type.CATEGORY_MOBILE_SWIPER
+                        this.itemSpacing = itemSpacing
+                    }
+                )
+            }
+        }
+
+        return mobileItems
+    }
+
     private fun displayGenre(genre: Genre, hasMore: Boolean) {
         appAdapter.setHeader(
             binding = { parent ->
@@ -159,18 +245,20 @@ open class GenreMobileFragment : Fragment() {
             }
         )
 
-        appAdapter.submitList(genre.shows.onEach {
+        val isMobileCatalog = isMobileCatalogGenre()
+        val items = if (isMobileCatalog) buildMobileCatalogItems(genre) else genre.shows.onEach {
             when (it) {
                 is Movie -> it.itemType = AppAdapter.Type.MOVIE_GRID_MOBILE_ITEM
                 is TvShow -> it.itemType = AppAdapter.Type.TV_SHOW_GRID_MOBILE_ITEM
                 is Category -> {
                     it.itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM
-                    it.itemSpacing = 10.dp(requireContext())
+                    it.itemSpacing = 8.dp(requireContext())
                 }
             }
-        })
+        }
+        appAdapter.submitList(items)
 
-        if (hasMore) {
+        if (hasMore && !isMobileCatalog) {
             appAdapter.setOnLoadMoreListener { viewModel.loadMore() }
         } else {
             appAdapter.setOnLoadMoreListener(null)

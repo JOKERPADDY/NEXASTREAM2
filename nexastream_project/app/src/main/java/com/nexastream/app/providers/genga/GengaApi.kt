@@ -11,11 +11,19 @@ interface GengaApi {
     @GET("trending")
     suspend fun getTrending(): GengaHomeResponse
 
+    @GET("discovery")
+    suspend fun getDiscovery(): GengaHomeResponse
+
     @GET("search")
     suspend fun search(
         @Query("q") query: String,
         @Query("page") page: Int = 1
     ): GengaSearchResponse
+
+    @GET("search-suggestions")
+    suspend fun getSearchSuggestions(
+        @Query("q") query: String = ""
+    ): GengaSearchSuggestionsResponse
 
     @GET("{category}")
     suspend fun getCategory(
@@ -41,6 +49,9 @@ interface GengaApi {
         @Query("quality") quality: String = "1080p",
         @Query("resource_id") resourceId: String? = null
     ): GengaPlayInfo
+
+    @GET("user-info")
+    suspend fun getUserInfo(): GengaUserInfoResponse
 
     companion object {
         fun create(baseUrl: String = "http://127.0.0.1:3001/"): GengaApi {

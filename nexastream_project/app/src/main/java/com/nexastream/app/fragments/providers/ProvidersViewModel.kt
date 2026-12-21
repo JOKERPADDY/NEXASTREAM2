@@ -7,6 +7,8 @@ import com.nexastream.app.models.Provider as ModelProvider
 import com.nexastream.app.providers.Provider
 import com.nexastream.app.providers.TmdbProvider
 import com.nexastream.app.providers.NexaHomeProvider
+import com.nexastream.app.providers.StreamsProvider
+import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -38,14 +40,16 @@ class ProvidersViewModel @Inject constructor() : ViewModel() {
         try {
             val isFavoritesFilter = language == "favorites"
             val favorites = UserPreferences.favoriteProviders
+            val isFamilyActive = ParentalControlUtils.isParentalControlOrFamilyActive()
 
             val providers = Provider.providers.keys
-                .filter { 
-                    if (it is NexaHomeProvider) return@filter true
+                .filter { provider ->
+                    if (isFamilyActive && ParentalControlUtils.isMatureProvider(provider)) return@filter false
+                    if (provider is NexaHomeProvider) return@filter true
                     if (isFavoritesFilter) {
-                        favorites.contains(it.name)
+                        favorites.contains(provider.name)
                     } else {
-                        language == null || it.language == language 
+                        language == null || provider.language == language 
                     }
                 }
                 .sortedBy { it.name }
@@ -81,12 +85,15 @@ class ProvidersViewModel @Inject constructor() : ViewModel() {
                     isFavorite = favorites.contains(name)
                 )
             }.sortedWith(
-                compareBy<ModelProvider> { it.provider !is NexaHomeProvider }
+                compareBy<ModelProvider> { it.provider !is StreamsProvider && it.provider !is NexaHomeProvider }
+                    .thenBy { it.provider !is StreamsProvider }
                     .thenBy { it.provider is TmdbProvider }
                     .thenBy { it.name.lowercase(Locale.ROOT) }
             )
 
-            _state.emit(State.SuccessLoading(modelProviders))
+            val filteredModelProviders = ParentalControlUtils.filterItems(modelProviders)
+
+            _state.emit(State.SuccessLoading(filteredModelProviders))
         } catch (e: Exception) {
             Log.e("ProvidersViewModel", "getProviders: ", e)
             _state.emit(State.FailedLoading(e))

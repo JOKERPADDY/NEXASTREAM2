@@ -1,6 +1,7 @@
 package com.nexastream.app.providers
 
 import android.util.Log
+import com.nexastream.app.BuildConfig
 import com.nexastream.app.adapters.AppAdapter
 import com.nexastream.app.models.Category
 import com.nexastream.app.models.Episode
@@ -15,6 +16,7 @@ import android.content.pm.PackageManager
 import com.nexastream.app.utils.safeSubList
 import com.nexastream.app.utils.TMDb3
 import com.nexastream.app.utils.UserPreferences
+import com.nexastream.app.utils.ParentalControlUtils
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -47,7 +49,7 @@ object NexaHomeProvider : Provider {
     private suspend inline fun <T> limited(crossinline block: suspend () -> T): T = fetchSemaphore.withPermit { block() }
 
     private fun isTvUi(): Boolean =
-        UserPreferences.forceTvUi || runCatching {
+        UserPreferences.forceTvUi || BuildConfig.APP_LAYOUT == "tv" || runCatching {
             NexastreamApp.instance.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         }.getOrDefault(false)
 
@@ -71,13 +73,20 @@ object NexaHomeProvider : Provider {
 
     suspend fun getHomeProgressive(
         onPhase0: suspend (List<Category>) -> Unit,
-        onPhase1: suspend (List<Category>) -> Unit
+        onPhase1: suspend (List<Category>) -> Unit,
+        onPhase2: suspend (List<Category>) -> Unit = {}
     ): List<Category> = coroutineScope {
-        val phase0 = getHomePhase0()
-        onPhase0(phase0)
-        val phase1 = getHomePhase1(phase0)
+        val phase0 = getHomePhase0 { heroCategories ->
+            if (heroCategories.isNotEmpty()) {
+                onPhase0(heroCategories)
+            }
+        }
+        if (phase0.isNotEmpty()) {
+            onPhase0(phase0)
+        }
+        val phase1 = getHomePhase1(phase0, onPhase1)
         onPhase1(phase1)
-        val full = getHomePhase2(phase1)
+        val full = getHomePhase2(phase1, onPhase2)
         full
     }
 
@@ -85,7 +94,11 @@ object NexaHomeProvider : Provider {
         onPhase1: suspend (List<Category>) -> Unit
     ): List<Category> = getHomeProgressive(onPhase0 = onPhase1, onPhase1 = onPhase1)
 
-    suspend fun getHomePhase0(): List<Category> = coroutineScope {
+    suspend fun getHomePhase0(): List<Category> = getHomePhase0 {}
+
+    private suspend fun getHomePhase0(
+        onHeroReady: suspend (List<Category>) -> Unit
+    ): List<Category> = coroutineScope {
         val isTv = isTvUi()
         val phase0Timeout = if (isTv) PHASE0_TIMEOUT_TV_MS else PHASE0_TIMEOUT_MOBILE_MS
         val iptvFallbackTimeout = if (isTv) IPTV_FALLBACK_TIMEOUT_TV_MS else IPTV_FALLBACK_TIMEOUT_MOBILE_MS
@@ -94,7 +107,7 @@ object NexaHomeProvider : Provider {
         val cdnHomeDeferred = async { limited {
             val cdnList = runCatching {
                 kotlinx.coroutines.withTimeoutOrNull(phase0Timeout) {
-                    CdnLiveTvProvider.getHome()
+                    CdnLiveTvProvider.getHomeFast()
                 }
             }.getOrNull().orEmpty()
             if (cdnList.isNotEmpty() && cdnList.any { it.list.isNotEmpty() }) {
@@ -116,14 +129,18 @@ object NexaHomeProvider : Provider {
             runCatching { kotlinx.coroutines.withTimeoutOrNull(phase0Timeout) { tmdb.getFeaturedTvShows() } }.getOrNull()
         } }
 
-        val cdnHome: List<Category> = cdnHomeDeferred.await() ?: emptyList()
         val moviesBanner = moviesBannerDef.await()
         val seriesBanner = seriesBannerDef.await()
 
-        val categories = mutableListOf<Category>()
+        val heroCategories = buildList {
+            seriesBanner?.let { add(it.copy(name = "Series Banner", list = it.list.safeSubList(0, 10))) }
+        }
+        if (heroCategories.isNotEmpty()) {
+            onHeroReady(heroCategories)
+        }
 
-        moviesBanner?.let { categories.add(it.copy(name = "Movies Banner", list = it.list.safeSubList(0, 10))) }
-        seriesBanner?.let { categories.add(it.copy(name = "Series Banner", list = it.list.safeSubList(0, 10))) }
+        val cdnHome: List<Category> = cdnHomeDeferred.await() ?: emptyList()
+        val categories = heroCategories.toMutableList()
 
         // LIVE CHANNELS
         var livestreamCategory: Category? = null
@@ -169,34 +186,35 @@ object NexaHomeProvider : Provider {
         categories
     }
 
-    suspend fun getHomePhase1(phase0Categories: List<Category>): List<Category> = coroutineScope {
+    suspend fun getHomePhase1(
+        phase0Categories: List<Category>,
+        onProgress: suspend (List<Category>) -> Unit = {}
+    ): List<Category> = coroutineScope {
         val timeout = if (isTvUi()) PHASE0_TIMEOUT_TV_MS else PHASE0_TIMEOUT_MOBILE_MS
         // Phase 1: Core Content (Trending, Popular, Cinema, New Seasons) + Live Sports
-        val liveSportsMatchesDef = async { limited {
+        val matchRowsTimeout = if (isTvUi()) 10_000L else 6_000L
+        val matchRows = async { limited {
             runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(2500) {
-                    AkSportsLiveProvider.getLiveMatches()
+                kotlinx.coroutines.withTimeoutOrNull(matchRowsTimeout) {
+                    AkSportsLiveProvider.getHomeMatchRows()
                 }
-            }.getOrNull().orEmpty()
-        } }
+            }.getOrNull()
+        } }.await() ?: AkSportsLiveProvider.HomeMatchRows(emptyList(), emptyList())
 
-        val upcomingSportsMatchesDef = async { limited {
-            runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(2500) {
-                    AkSportsLiveProvider.getUpcomingMatches()
-                }
-            }.getOrNull().orEmpty()
-        } }
+        val liveSportsMatches = matchRows.live
+        val upcomingSportsMatches = matchRows.upcoming
+        val combinedSportsMatches = (liveSportsMatches + upcomingSportsMatches).distinctBy { it.id }
+        AkSportsLiveProvider.prefetchResolverStreams(combinedSportsMatches.take(8))
 
-        val liveSportsMatches = liveSportsMatchesDef.await()
-        val upcomingSportsMatches = upcomingSportsMatchesDef.await()
-        AkSportsLiveProvider.prefetchResolverStreams((liveSportsMatches + upcomingSportsMatches).take(8))
+        val categories = mutableListOf<Category>()
+        categories.addAll(phase0Categories)
 
-        val movieBoxHomeDeferred = async { limited {
-            runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(timeout) { MovieBoxProvider.getHome() }
-            }.getOrDefault(emptyList())
-        } }
+        if (combinedSportsMatches.isNotEmpty()) {
+            categories.add(Category("Live Sports", combinedSportsMatches).apply {
+                itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM
+            })
+        }
+        onProgress(categories.toList())
 
         val movieBox2HomeDeferred = async { limited {
             runCatching {
@@ -213,26 +231,6 @@ object NexaHomeProvider : Provider {
         val latestMovies = latestMoviesDeferred.await()
         val allCinema = allCinemaDeferred.await()
         val newSeasonAndEpisodes = newSeasonDeferred.await()
-
-        val categories = mutableListOf<Category>()
-        categories.addAll(phase0Categories)
-
-        if (liveSportsMatches.isNotEmpty()) {
-            categories.add(
-                Category(
-                    name = "Live Sports",
-                    list = liveSportsMatches
-                ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM }
-            )
-        }
-        if (upcomingSportsMatches.isNotEmpty()) {
-            categories.add(
-                Category(
-                    name = "Upcoming Matches",
-                    list = upcomingSportsMatches
-                ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM }
-            )
-        }
 
         tmdbHome.find { it.name == Category.FEATURED }?.let {
             if (categories.none { cat -> cat.name == Category.FEATURED }) {
@@ -255,6 +253,8 @@ object NexaHomeProvider : Provider {
         latestMovies?.let { categories.add(it) }
         allCinema?.let { categories.add(it) }
         newSeasonAndEpisodes?.let { categories.add(it) }
+
+        onProgress(categories.toList())
 
         val movieBox2Home = movieBox2HomeDeferred.await()
         movieBox2Home?.forEach { cat ->
@@ -303,26 +303,19 @@ object NexaHomeProvider : Provider {
         } else null
     }
 
-    suspend fun getHomePhase2(phase1Categories: List<Category>): List<Category> = coroutineScope {
-        val isTv = try {
-            NexastreamApp.instance.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        } catch (_: Exception) { false }
-
+    suspend fun getHomePhase2(
+        phase1Categories: List<Category>,
+        onProgress: suspend (List<Category>) -> Unit = {}
+    ): List<Category> = coroutineScope {
         // Secondary Rows Parallel Fetching (Phase 2)
         val kidsContentDef = async { limited {
-            val mbKids = runCatching { MovieBoxProvider.getCategory("kids", 1) }.getOrNull().orEmpty()
-            if (mbKids.isNotEmpty()) {
-                Category(name = "Kids Section", list = mbKids)
-            } else {
+            kotlinx.coroutines.withTimeoutOrNull(20_000L) {
                 runCatching { tmdb.getKidsContent() }.getOrNull()
             }
         } }
 
         val animeContentDef = async { limited {
-            val mbAnime = runCatching { MovieBoxProvider.getCategory("anime", 1) }.getOrNull().orEmpty()
-            if (mbAnime.isNotEmpty()) {
-                Category(name = "Anime Section", list = mbAnime)
-            } else {
+            kotlinx.coroutines.withTimeoutOrNull(20_000L) {
                 runCatching { tmdb.getAnimeContent() }.getOrNull()
             }
         } }
@@ -348,10 +341,10 @@ object NexaHomeProvider : Provider {
             Category(name = "Action & Adventure", list = cat.shows)
         } } }
 
-        val comedyDef = if (!isTv) async { limited { fetchMovieBoxCategory("Comedy", "Comedy", null) {
+        val comedyDef = async { limited { fetchMovieBoxCategory("Comedy", "Comedy", null) {
             val cat = tmdb.getGenre("35")
             Category(name = "Comedy", list = cat.shows)
-        } } } else null
+        } } }
 
         val cinematicUniversesDef = async { limited { runCatching { fetchCinematicUniversesRows() }.getOrNull().orEmpty() } }
         val watchAgainDef = async { limited { runCatching { fetchWatchAgainRow() }.getOrNull() } }
@@ -361,6 +354,22 @@ object NexaHomeProvider : Provider {
 
         val kidsContent = kidsContentDef.await()
         val animeContent = animeContentDef.await()
+        val earlyCategories = phase1Categories.toMutableList()
+        kidsContent?.let {
+            if (earlyCategories.none { category -> category.name == "Kids Banner" }) {
+                earlyCategories.add(it.copy(name = "Kids Banner", list = it.list.safeSubList(0, 10)))
+            }
+            earlyCategories.add(it.copy(name = "Kids Section", list = it.list.safeSubList(0, 5)))
+        }
+        animeContent?.let {
+            if (earlyCategories.none { category -> category.name == "Anime Banner" }) {
+                earlyCategories.add(it.copy(name = "Anime Banner", list = it.list.safeSubList(0, 10)))
+            }
+            earlyCategories.add(it.copy(name = "Anime Section", list = it.list.safeSubList(0, 4)))
+        }
+        if (earlyCategories.size > phase1Categories.size) {
+            onProgress(earlyCategories)
+        }
         val trendingTeenRomance = trendingTeenRomanceDef.await()
         val animeRows = animeRowsDef.await()
         val kidsRows = kidsRowsDef.await()
@@ -369,7 +378,7 @@ object NexaHomeProvider : Provider {
         val topRatedMovies = topRatedMoviesDef.await()
         val topRatedTv = topRatedTvDef.await()
         val actionCategory = actionDef.await()
-        val comedyCategory = comedyDef?.await()
+        val comedyCategory = comedyDef.await()
         val cinematicUniverses = cinematicUniversesDef.await()
         val watchAgain = watchAgainDef.await()
         val wweRow = wweRowDef.await()
@@ -457,6 +466,126 @@ object NexaHomeProvider : Provider {
             async { limited { fetchMovieBoxCategory("Frozen", "Frozen", null) { tmdb.getSearchContent("Frozen", "Frozen") } } },
             async { limited { fetchMovieBoxCategory("Minions", "Minions", null) { tmdb.getSearchContent("Minions", "Minions") } } }
         ).awaitAll()
+    }
+
+    private suspend fun fetchVercelCatalog(name: String): List<Category> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://movie-box-gray-iota.vercel.app/v1/catalog/$name"
+            val customDns = object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    return try {
+                        val addresses = okhttp3.Dns.SYSTEM.lookup(hostname)
+                        val isSinkholed = addresses.any {
+                            val addr = it.hostAddress
+                            addr.startsWith("64.29.") || addr.startsWith("216.198.") || addr.startsWith("0.0.0.0") || addr == "127.0.0.1"
+                        }
+                        if (isSinkholed && hostname.contains("vercel.app")) {
+                            listOf(java.net.InetAddress.getByName("76.76.21.21"))
+                        } else {
+                            addresses
+                        }
+                    } catch (e: Exception) {
+                        if (hostname.contains("vercel.app")) {
+                            listOf(java.net.InetAddress.getByName("76.76.21.21"))
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+            }
+            val client = okhttp3.OkHttpClient.Builder()
+                .dns(customDns)
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("Referer", "https://themoviebox.xyz/")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .build()
+
+            val response = client.newCall(request).execute()
+            val jsonStr = response.use {
+                if (!it.isSuccessful) throw IllegalStateException("Catalog request returned HTTP ${it.code}")
+                it.body?.string().orEmpty()
+            }
+            if (jsonStr.isBlank()) return@runCatching emptyList()
+
+            val rootObj = com.google.gson.JsonParser.parseString(jsonStr).asJsonObject
+            val resultCategories = mutableListOf<Category>()
+
+            // 1. Hero Banners
+            if (rootObj.has("banners") && !rootObj.get("banners").isJsonNull) {
+                val bannersArray = rootObj.getAsJsonArray("banners")
+                val heroList = mutableListOf<com.nexastream.app.models.Show>()
+                for (elem in bannersArray) {
+                    val itemObj = elem.asJsonObject
+                    val show = parseVercelTitleItem(itemObj)
+                    if (show != null) heroList.add(show)
+                }
+                if (heroList.isNotEmpty()) {
+                    resultCategories.add(Category(Category.FEATURED, heroList.take(8)))
+                }
+            }
+
+            // 2. Sections
+            if (rootObj.has("sections") && !rootObj.get("sections").isJsonNull) {
+                val sectionsArray = rootObj.getAsJsonArray("sections")
+                for (secElem in sectionsArray) {
+                    val secObj = secElem.asJsonObject
+                    val secTitle = secObj.get("title")?.asString.orEmpty()
+                    if (secTitle.isBlank() || !secObj.has("items") || secObj.get("items").isJsonNull) continue
+
+                    val itemsArray = secObj.getAsJsonArray("items")
+                    val itemsList = mutableListOf<com.nexastream.app.models.Show>()
+                    for (itemElem in itemsArray) {
+                        val show = parseVercelTitleItem(itemElem.asJsonObject)
+                        if (show != null) itemsList.add(show)
+                    }
+
+                    if (itemsList.isNotEmpty()) {
+                        resultCategories.add(Category(secTitle, itemsList))
+                    }
+                }
+            }
+
+            resultCategories
+        }.getOrElse {
+            Log.e("NexaHomeProvider", "Error fetching Vercel catalog for $name: ${it.message}", it)
+            emptyList()
+        }
+    }
+
+    private fun parseVercelTitleItem(obj: com.google.gson.JsonObject): com.nexastream.app.models.Show? {
+        val id = obj.get("id")?.asString ?: return null
+        val title = obj.get("title")?.asString ?: return null
+        val kind = obj.get("kind")?.asString.orEmpty()
+        val poster = obj.get("poster_url")?.takeIf { !it.isJsonNull }?.asString
+        val backdrop = obj.get("backdrop_url")?.takeIf { !it.isJsonNull }?.asString
+        val releaseDate = obj.get("release_date")?.takeIf { !it.isJsonNull }?.asString
+        val rating = obj.get("rating")?.takeIf { !it.isJsonNull }?.asString?.toDoubleOrNull()
+
+        return if (kind == "movie") {
+            Movie(
+                id = id,
+                title = title,
+                poster = poster,
+                banner = backdrop,
+                released = releaseDate,
+                rating = rating,
+                providerName = "MovieBox"
+            )
+        } else {
+            TvShow(
+                id = id,
+                title = title,
+                poster = poster,
+                banner = backdrop,
+                released = releaseDate,
+                rating = rating,
+                providerName = "MovieBox"
+            )
+        }
     }
 
     private suspend fun fetchSeriesMegaRows(): List<Category?> = coroutineScope {
@@ -697,7 +826,8 @@ object NexaHomeProvider : Provider {
     }
 
     override suspend fun search(query: String, page: Int, filters: SearchFilters?): List<AppAdapter.Item> = coroutineScope {
-        runCatching { tmdb.search(query, page, filters) }.getOrElse { emptyList() }
+        val results = runCatching { tmdb.search(query, page, filters) }.getOrElse { emptyList() }
+        ParentalControlUtils.filterItems(results)
     }
 
     override suspend fun getMovies(page: Int): List<Movie> = coroutineScope {
@@ -728,11 +858,13 @@ object NexaHomeProvider : Provider {
         }
 
         val freshGenre = getGenreUncached(id, page)
+        val filteredShows = ParentalControlUtils.filterItems(freshGenre.shows)
+        val resultGenre = freshGenre.copy(shows = filteredShows)
 
-        if (page == 1 && freshGenre.shows.isNotEmpty()) {
-            genreCache[id] = Pair(now, freshGenre)
+        if (page == 1 && resultGenre.shows.isNotEmpty()) {
+            genreCache[id] = Pair(now, resultGenre)
         }
-        freshGenre
+        resultGenre
     }
 
     private suspend fun getGenreUncached(id: String, page: Int): Genre = when {
@@ -782,6 +914,102 @@ object NexaHomeProvider : Provider {
             }
             Genre(id = id, name = "Recommended For You", shows = combined.filterIsInstance<com.nexastream.app.models.Show>())
         }
+        // --- ANIME SUBCATEGORIES ---
+        id == "anime_movies" -> {
+            val cat = tmdb.getGenreMovies(16, "Anime Movies")
+            Genre(id = id, name = "Anime Movies", shows = cat.list)
+        }
+        id == "anime_japanese" -> {
+            val cat = tmdb.getGenreTv(16, "Japanese Anime")
+            Genre(id = id, name = "Japanese Anime", shows = cat.list)
+        }
+        id == "anime_western" -> {
+            val cat = tmdb.getSearchContent("animation", "European & American Anime")
+            Genre(id = id, name = "European & American Anime", shows = cat.list)
+        }
+        id == "anime_age_7_12" -> {
+            val cat = tmdb.getGenreTv(10751, "Anime Age 7-12")
+            Genre(id = id, name = "Age 7-12", shows = cat.list)
+        }
+        id == "anime_dragon_ball" -> {
+            val cat = tmdb.getSearchContent("Dragon Ball", "Dragon Ball")
+            Genre(id = id, name = "Dragon Ball", shows = cat.list)
+        }
+        id == "anime_naruto" -> {
+            val cat = tmdb.getSearchContent("Naruto", "Naruto")
+            Genre(id = id, name = "Naruto", shows = cat.list)
+        }
+        id == "anime_one_piece" -> {
+            val cat = tmdb.getSearchContent("One Piece", "One Piece")
+            Genre(id = id, name = "One Piece", shows = cat.list)
+        }
+
+        // --- KIDS SUBCATEGORIES ---
+        id == "kids_paw_patrol" -> {
+            val cat = tmdb.getSearchContent("Paw Patrol", "Paw Patrol")
+            Genre(id = id, name = "Paw Patrol", shows = cat.list)
+        }
+        id == "kids_cartoon_movies" -> {
+            val cat = tmdb.getGenreMovies(16, "Cartoon Movies")
+            Genre(id = id, name = "Cartoon Movies", shows = cat.list)
+        }
+        id == "kids_cartoon_series" -> {
+            val cat = tmdb.getGenreTv(10762, "Cartoon Series")
+            Genre(id = id, name = "Cartoon Series", shows = cat.list)
+        }
+        id == "kids_baby" -> {
+            val cat = tmdb.getSearchContent("Cocomelon", "Baby")
+            Genre(id = id, name = "Baby", shows = cat.list)
+        }
+        id == "kids_age_2_6" -> {
+            val cat = tmdb.getGenreTv(10762, "Age 2-6")
+            Genre(id = id, name = "Age 2-6", shows = cat.list)
+        }
+        id == "kids_pixar" -> {
+            val cat = tmdb.getStudioContent("Pixar", 3)
+            Genre(id = id, name = "Pixar", shows = cat.list)
+        }
+        id == "kids_dreamworks" -> {
+            val cat = tmdb.getStudioContent("DreamWorks", 521)
+            Genre(id = id, name = "DreamWorks", shows = cat.list)
+        }
+        id == "kids_blue_sky" -> {
+            val cat = tmdb.getStudioContent("Blue Sky Studios", 9383)
+            Genre(id = id, name = "Blue Sky Studios", shows = cat.list)
+        }
+        id == "kids_illumination" -> {
+            val cat = tmdb.getStudioContent("Illumination", 3341)
+            Genre(id = id, name = "Illumination", shows = cat.list)
+        }
+        id == "kids_disney_classics" -> {
+            val cat = tmdb.getStudioContent("Disney Animated Classics", 2)
+            Genre(id = id, name = "Disney Classics", shows = cat.list)
+        }
+        id == "kids_toys" -> {
+            val cat = tmdb.getSearchContent("Toy Story", "Toys")
+            Genre(id = id, name = "Toys", shows = cat.list)
+        }
+        id == "kids_kung_fu_panda" -> {
+            val cat = tmdb.getSearchContent("Kung Fu Panda", "Kung Fu Panda")
+            Genre(id = id, name = "Kung Fu Panda", shows = cat.list)
+        }
+        id == "kids_cars" -> {
+            val cat = tmdb.getSearchContent("Cars", "Cars")
+            Genre(id = id, name = "Cars", shows = cat.list)
+        }
+        id == "kids_frozen" -> {
+            val cat = tmdb.getSearchContent("Frozen", "Frozen")
+            Genre(id = id, name = "Frozen", shows = cat.list)
+        }
+        id == "kids_minions" -> {
+            val cat = tmdb.getSearchContent("Minions", "Minions")
+            Genre(id = id, name = "Minions", shows = cat.list)
+        }
+        id == "kids_peppa_pig" -> {
+            val cat = tmdb.getSearchContent("Peppa Pig", "Peppa Pig")
+            Genre(id = id, name = "Peppa Pig", shows = cat.list)
+        }
+
         id.startsWith("tmdb_movies_genre_") -> {
             val cat = tmdb.getGenreMovies(id.substringAfter("tmdb_movies_genre_").toInt(), "")
             Genre(id = id, name = cat.name, shows = cat.list)
@@ -875,18 +1103,27 @@ object NexaHomeProvider : Provider {
             val tmdbItems = tmdbCat?.list.orEmpty().filterIsInstance<com.nexastream.app.models.Show>()
 
             val queries = listOf(
-                "Country Queen", "Country 49", "Crime and Justice", "Single Kiasi", "Pepeta",
-                "Subterranea", "Volume", "Mpakani", "Kash Money", "Nairobi Half Life", "Click Click Bang",
-                "Disconnect", "Poacher", "Kina", "Salem", "Selina", "Zora", "Njoro Wa Uba",
-                "Softie", "Supa Modo", "Kati Kati", "Faithless"
+                "mpakani", "country queen", "subterranea", "sudterranea", "crime and justice",
+                "mo-faya", "county 49", "untying kantai", "big girl small world", "volume", "volumr",
+                "kash money", "jiji", "married at work", "rafiki", "blind love", "soko sonko",
+                "endangered species", "a grand little lie", "40 sticks", "mvera", "uradi",
+                "supa modo", "a good lie", "disconnect: the wedding planner", "an instant dad",
+                "leo", "disconnect", "chaguo", "nairobi half life", "lusala"
             )
             val mbItems = queries.flatMap { q ->
                 runCatching { MovieBoxProvider.search(q, page, null) }.getOrElse { emptyList() }
             }.filter { item ->
-                val title = when (item) { is Movie -> item.title; is TvShow -> item.title; else -> "" }.lowercase()
+                val title = when (item) { is Movie -> item.title; is TvShow -> item.title; else -> "" }.trim().lowercase()
                 val overview = when (item) { is Movie -> item.overview; is TvShow -> item.overview; else -> "" }?.lowercase().orEmpty()
                 val combined = "$title $overview"
-                !combined.contains("plug") && !combined.contains("news") && !combined.contains("vlog") &&
+
+                val matchesQuery = queries.any { q ->
+                    val qLower = q.lowercase()
+                    if (qLower.length <= 4) title == qLower
+                    else title == qLower || title.startsWith("$qLower ") || title.startsWith("$qLower:") || title.startsWith("$qLower s")
+                }
+
+                matchesQuery && !combined.contains("plug") && !combined.contains("news") && !combined.contains("vlog") &&
                 !combined.contains("interview") && !combined.contains("podcast") && !combined.contains("reaction") &&
                 !combined.contains("tiktok") && !combined.contains("short") && !combined.contains("skit") &&
                 !combined.contains("part ") && !combined.contains("full video") && !combined.contains("whatsapp") &&
@@ -896,7 +1133,11 @@ object NexaHomeProvider : Provider {
                 !combined.contains("audio") && !combined.contains("concert") && !combined.contains("remix") &&
                 !combined.contains("mixtape") && !combined.contains("dj ") && !combined.contains("ft.") &&
                 !combined.contains("feat.") && !combined.contains("official video") && !combined.contains("soundtrack") &&
-                !combined.contains("amejibeba") && !combined.contains("waithira") && !combined.contains("local news")
+                !combined.contains("amejibeba") && !combined.contains("waithira") && !combined.contains("local news") &&
+                !combined.contains("bongo") && !combined.contains("skiza") && !combined.contains("visualiser") &&
+                !combined.contains("visualizer") && !combined.contains("mash") && !combined.contains("dance video") &&
+                !combined.contains("lyric") && !combined.contains("lirik") && !combined.contains("nursery") && !combined.contains("terjemahan") &&
+                !combined.contains("shifura") && !combined.contains("banger") && !combined.contains("gospel") && !combined.contains("mix")
             }.map { item ->
                 when (item) {
                     is Movie -> item.copy().apply { providerName = "MovieBox" }
@@ -1006,29 +1247,47 @@ object NexaHomeProvider : Provider {
             }
             Genre(id = id, name = "Popular TV Shows", shows = shows)
         }
-        id == "kids" || id == "tmdb_kids_family" -> {
-            val rows = fetchKidsRows().filterNotNull()
-            val featuredList = rows.flatMap { it.list }.distinctBy { item ->
-                when (item) { is Movie -> "m_${item.id}"; is TvShow -> "tv_${item.id}"; else -> item.hashCode().toString() }
-            }.take(8)
-            val resultRows = mutableListOf<Category>()
-            if (featuredList.isNotEmpty()) {
-                resultRows.add(Category(Category.FEATURED, featuredList))
+        id == "kids" || id == "tmdb_kids_family" || id == "streams_kids" -> {
+            val vercelRows = fetchVercelCatalog("kids")
+            val kidsRows = fetchKidsRows().filterNotNull()
+            val combined = (vercelRows + kidsRows).distinctBy { it.name }
+            val rows = if (combined.isNotEmpty()) combined else kidsRows
+            val hasFeatured = rows.any { it.name == Category.FEATURED || it.name.contains("banner", true) }
+            val finalRows = if (!hasFeatured) {
+                val featuredList = rows.flatMap { it.list }.distinctBy { item ->
+                    when (item) { is Movie -> "m_${item.id}"; is TvShow -> "tv_${item.id}"; else -> item.hashCode().toString() }
+                }.take(8)
+                val res = mutableListOf<Category>()
+                if (featuredList.isNotEmpty()) {
+                    res.add(Category(Category.FEATURED, featuredList))
+                }
+                res.addAll(rows)
+                res
+            } else {
+                rows
             }
-            resultRows.addAll(rows)
-            Genre(id = id, name = "Kids & Family", shows = resultRows)
+            Genre(id = id, name = "Kids & Family", shows = finalRows)
         }
-        id == "anime" || id == "tmdb_anime_universe" -> {
-            val rows = fetchAnimeRows().filterNotNull()
-            val featuredList = rows.flatMap { it.list }.distinctBy { item ->
-                when (item) { is Movie -> "m_${item.id}"; is TvShow -> "tv_${item.id}"; else -> item.hashCode().toString() }
-            }.take(8)
-            val resultRows = mutableListOf<Category>()
-            if (featuredList.isNotEmpty()) {
-                resultRows.add(Category(Category.FEATURED, featuredList))
+        id == "anime" || id == "tmdb_anime_universe" || id == "streams_anime" -> {
+            val vercelRows = fetchVercelCatalog("anime")
+            val animeRows = fetchAnimeRows().filterNotNull()
+            val combined = (vercelRows + animeRows).distinctBy { it.name }
+            val rows = if (combined.isNotEmpty()) combined else animeRows
+            val hasFeatured = rows.any { it.name == Category.FEATURED || it.name.contains("banner", true) }
+            val finalRows = if (!hasFeatured) {
+                val featuredList = rows.flatMap { it.list }.distinctBy { item ->
+                    when (item) { is Movie -> "m_${item.id}"; is TvShow -> "tv_${item.id}"; else -> item.hashCode().toString() }
+                }.take(8)
+                val res = mutableListOf<Category>()
+                if (featuredList.isNotEmpty()) {
+                    res.add(Category(Category.FEATURED, featuredList))
+                }
+                res.addAll(rows)
+                res
+            } else {
+                rows
             }
-            resultRows.addAll(rows)
-            Genre(id = id, name = "Anime", shows = resultRows)
+            Genre(id = id, name = "Anime", shows = finalRows)
         }
         id == "explore" || id == "all_content" -> {
             val rows = fetchMovieMegaRows().filterNotNull()
@@ -1353,18 +1612,27 @@ object NexaHomeProvider : Provider {
         val tmdbItems = tmdbCat?.list.orEmpty().filterIsInstance<com.nexastream.app.models.Show>()
 
         val queries = listOf(
-            "Country Queen", "Country 49", "Crime and Justice", "Single Kiasi", "Pepeta",
-            "Subterranea", "Volume", "Mpakani", "Kash Money", "Nairobi Half Life", "Click Click Bang",
-            "Disconnect", "Poacher", "Kina", "Salem", "Selina", "Zora", "Njoro Wa Uba",
-            "Softie", "Supa Modo", "Kati Kati", "Faithless"
+            "mpakani", "country queen", "subterranea", "sudterranea", "crime and justice",
+            "mo-faya", "county 49", "untying kantai", "big girl small world", "volume", "volumr",
+            "kash money", "jiji", "married at work", "rafiki", "blind love", "soko sonko",
+            "endangered species", "a grand little lie", "40 sticks", "mvera", "uradi",
+            "supa modo", "a good lie", "disconnect: the wedding planner", "an instant dad",
+            "leo", "disconnect", "chaguo", "nairobi half life", "lusala"
         )
         val mbItems = queries.flatMap { q ->
             runCatching { MovieBoxProvider.search(q, 1, null) }.getOrElse { emptyList() }
         }.filter { item ->
-            val title = when (item) { is Movie -> item.title; is TvShow -> item.title; else -> "" }.lowercase()
+            val title = when (item) { is Movie -> item.title; is TvShow -> item.title; else -> "" }.trim().lowercase()
             val overview = when (item) { is Movie -> item.overview; is TvShow -> item.overview; else -> "" }?.lowercase().orEmpty()
             val combined = "$title $overview"
-            !combined.contains("plug") && !combined.contains("news") && !combined.contains("vlog") &&
+
+            val matchesQuery = queries.any { q ->
+                val qLower = q.lowercase()
+                if (qLower.length <= 4) title == qLower
+                else title == qLower || title.startsWith("$qLower ") || title.startsWith("$qLower:") || title.startsWith("$qLower s")
+            }
+
+            matchesQuery && !combined.contains("plug") && !combined.contains("news") && !combined.contains("vlog") &&
             !combined.contains("interview") && !combined.contains("podcast") && !combined.contains("reaction") &&
             !combined.contains("tiktok") && !combined.contains("short") && !combined.contains("skit") &&
             !combined.contains("part ") && !combined.contains("full video") && !combined.contains("whatsapp") &&
@@ -1374,7 +1642,11 @@ object NexaHomeProvider : Provider {
             !combined.contains("audio") && !combined.contains("concert") && !combined.contains("remix") &&
             !combined.contains("mixtape") && !combined.contains("dj ") && !combined.contains("ft.") &&
             !combined.contains("feat.") && !combined.contains("official video") && !combined.contains("soundtrack") &&
-            !combined.contains("amejibeba") && !combined.contains("waithira") && !combined.contains("local news")
+            !combined.contains("amejibeba") && !combined.contains("waithira") && !combined.contains("local news") &&
+            !combined.contains("bongo") && !combined.contains("skiza") && !combined.contains("visualiser") &&
+            !combined.contains("visualizer") && !combined.contains("mash") && !combined.contains("dance video") &&
+            !combined.contains("lyric") && !combined.contains("lirik") && !combined.contains("nursery") && !combined.contains("terjemahan") &&
+            !combined.contains("shifura") && !combined.contains("banger") && !combined.contains("gospel") && !combined.contains("mix")
         }.map { item ->
             when (item) {
                 is Movie -> item.copy().apply { providerName = "MovieBox" }

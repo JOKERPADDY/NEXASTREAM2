@@ -37,17 +37,16 @@ object SportsProvider : Provider {
     override suspend fun getHome(): List<Category> {
         val liveMatches = getLiveMatches()
         val upcomingMatches = getUpcomingMatches()
+        val combinedMatches = (liveMatches + upcomingMatches).distinctBy { it.id }
 
-        return listOf(
-            Category(
-                name = "Live Sports",
-                list = liveMatches
-            ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM },
-            Category(
-                name = "Upcoming Matches",
-                list = upcomingMatches
-            ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM }
-        )
+        return if (combinedMatches.isNotEmpty()) {
+            listOf(
+                Category(
+                    name = "Live Sports",
+                    list = combinedMatches
+                ).apply { itemType = AppAdapter.Type.CATEGORY_MOBILE_ITEM }
+            )
+        } else emptyList()
     }
 
     suspend fun getLiveMatches(): List<SportMatch> = withContext(Dispatchers.IO) {
@@ -211,11 +210,18 @@ object SportsProvider : Provider {
 
     fun playbackId(match: SportMatch): String = SportsPlaybackId.encode(match)
 
+    private fun isSportsLegacy(id: String): Boolean {
+        if (!id.contains("|")) return false
+        val source = id.substringBefore("|").lowercase()
+        return source in listOf("admin", "strmfree", "streamfree", "streamed", "aksports", "ppv", "sports")
+    }
+
     fun ownsPlaybackId(id: String): Boolean =
         SportsPlaybackId.isEncoded(id) ||
-            SportsPlaybackId.isLegacy(id) ||
+            isSportsLegacy(id) ||
             id.startsWith("match-") ||
-            id.startsWith("ppv-")
+            id.startsWith("ppv-") ||
+            id.startsWith("sports-")
 
     fun ownsServer(server: Video.Server): Boolean =
         server.name.startsWith(SERVER_NAME_PREFIX) ||

@@ -266,7 +266,65 @@ class PlayerViewModel @Inject constructor(
                 var currentEpisode: Episode? = null
 
                 // Determine type based on ID content
-                if (id.contains("/movie/")) {
+                if (id.contains("|")) {
+                    val parts = id.split("|")
+                    val seriesId = parts[0]
+                    val seasonNum = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                    val episodeNum = parts.getOrNull(2)?.toIntOrNull() ?: 1
+
+                    if (parts.size >= 3) {
+                        tvShow = runCatching { provider.getTvShow(seriesId) }.getOrNull()
+                        val episodeObj = tvShow?.seasons?.find { it.number == seasonNum }?.episodes?.find { it.number == episodeNum }
+                        this@PlayerViewModel.videoType = Video.Type.Episode(
+                            id = id,
+                            number = episodeNum,
+                            title = episodeObj?.title ?: "Episode $episodeNum",
+                            poster = episodeObj?.poster ?: tvShow?.poster,
+                            overview = episodeObj?.overview,
+                            tvShow = Video.Type.Episode.TvShow(
+                                id = tvShow?.id ?: seriesId,
+                                title = tvShow?.title ?: "",
+                                poster = tvShow?.poster,
+                                banner = tvShow?.banner,
+                                releaseDate = tvShow?.released?.format("yyyy-MM-dd"),
+                                imdbId = tvShow?.imdbId
+                            ),
+                            season = Video.Type.Episode.Season(
+                                number = seasonNum,
+                                title = "Season $seasonNum"
+                            )
+                        )
+                    } else {
+                        movie = runCatching { provider.getMovie(seriesId) }.getOrNull()
+                        if (movie != null) {
+                            this@PlayerViewModel.videoType = Video.Type.Movie(
+                                id = movie!!.id,
+                                title = movie!!.title,
+                                releaseDate = movie!!.released?.format("yyyy-MM-dd") ?: "",
+                                poster = movie!!.poster ?: "",
+                                imdbId = movie!!.imdbId
+                            )
+                        } else {
+                            tvShow = runCatching { provider.getTvShow(seriesId) }.getOrNull()
+                            this@PlayerViewModel.videoType = Video.Type.Episode(
+                                id = id,
+                                number = seasonNum,
+                                title = "",
+                                poster = tvShow?.poster,
+                                overview = null,
+                                tvShow = Video.Type.Episode.TvShow(
+                                    id = tvShow?.id ?: seriesId,
+                                    title = tvShow?.title ?: "",
+                                    poster = tvShow?.poster,
+                                    banner = tvShow?.banner,
+                                    releaseDate = tvShow?.released?.format("yyyy-MM-dd"),
+                                    imdbId = tvShow?.imdbId
+                                ),
+                                season = Video.Type.Episode.Season(number = seasonNum, title = null)
+                            )
+                        }
+                    }
+                } else if (id.contains("/movie/")) {
                     movie = provider.getMovie(id)
                     this@PlayerViewModel.videoType = Video.Type.Movie(
                         id = movie.id,
@@ -323,7 +381,7 @@ class PlayerViewModel @Inject constructor(
                         tvShow = provider.getTvShow(id)
                         this@PlayerViewModel.videoType = Video.Type.Episode(
                             id = id, number=1, title="", poster=null, overview=null,
-                            tvShow=Video.Type.Episode.TvShow(id="", title="", poster=null, banner=null, releaseDate=null, imdbId=null),
+                            tvShow=Video.Type.Episode.TvShow(id=tvShow?.id ?: id, title=tvShow?.title ?: "", poster=tvShow?.poster, banner=tvShow?.banner, releaseDate=tvShow?.released?.format("yyyy-MM-dd"), imdbId=tvShow?.imdbId),
                             season=Video.Type.Episode.Season(number=1, title=null)
                         )
                     }

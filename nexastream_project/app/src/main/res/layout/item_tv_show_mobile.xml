@@ -7,14 +7,34 @@
 
     <androidx.cardview.widget.CardView
         android:id="@+id/cv_tv_show_poster"
-        android:layout_width="100dp"
-        android:layout_height="150dp"
+        android:layout_width="96dp"
+        android:layout_height="144dp"
         app:cardBackgroundColor="#181818"
-        app:cardCornerRadius="12dp"
+        app:cardCornerRadius="8dp"
         app:cardElevation="2dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#1F1F1F">
+
+            <ImageView
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_movie"
+                app:tint="#444444" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_gravity="bottom"
+                android:background="@drawable/bg_poster_gradient" />
+        </FrameLayout>
 
         <ImageView
             android:id="@+id/iv_tv_show_poster"
@@ -43,8 +63,8 @@
 
         <ImageView
             android:id="@+id/iv_tv_show_remind"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:layout_gravity="top|end"
             android:layout_margin="5dp"
             android:background="@drawable/bg_remind_badge"
@@ -90,12 +110,12 @@
         android:id="@+id/tv_tv_show_title"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="5dp"
         android:ellipsize="end"
-        android:gravity="center_horizontal"
-        android:lines="2"
+        android:gravity="start"
+        android:maxLines="2"
         android:textColor="#FFFFFF"
-        android:textSize="13sp"
+        android:textSize="12sp"
         android:textStyle="bold"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="@id/cv_tv_show_poster"

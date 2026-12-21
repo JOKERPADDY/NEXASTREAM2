@@ -26,6 +26,19 @@ data class SportMatch(
     ) : Serializable
 }
 
+val SportMatch.isLiveMatch: Boolean
+    get() {
+        val upper = status.uppercase().trim()
+        return upper == "LIVE" ||
+                upper.contains("MIN") ||
+                upper.contains("'") ||
+                upper == "IN PROGRESS" ||
+                upper == "1ST HALF" ||
+                upper == "2ND HALF" ||
+                upper == "HT" ||
+                (!upper.contains("UPCOMING") && !upper.contains("NS") && !upper.contains("SCHEDULED") && !upper.contains("NOT STARTED") && !upper.contains("FT") && !upper.contains("FINISHED") && upper.isNotBlank())
+    }
+
 data class SportStream(
     val id: String,
     val streamNo: Int,

@@ -24,9 +24,7 @@ object InAppUpdater {
     // Primary Production & Fallback Update Configuration URLs
     private val UPDATE_CONFIG_URLS = listOf(
         "https://nexastream-73801.web.app/update.json",
-        "https://nexastream.app/update.json",
-        "https://raw.githubusercontent.com/JOKERPADDY/NEXASTREAM2/main/update.json",
-        "https://raw.githubusercontent.com/THWAYNESHOP/NEXASTREAM2/main/update.json"
+        "https://nexastream.app/update.json"
     )
 
     private val httpClient by lazy {
@@ -81,44 +79,13 @@ object InAppUpdater {
             }
         }
 
-        // Fallback to GitHub API Releases if update.json check fails
-        return@withContext tryFallbackGitHubRelease()
+        return@withContext null
     }
 
     private fun isUpdateAvailable(info: UpdateInfo): Boolean {
         val hasNewCode = info.versionCode > BuildConfig.VERSION_CODE
         val hasNewVersionName = Version(info.versionName) > Version(BuildConfig.VERSION_NAME)
         return (hasNewCode || hasNewVersionName) && info.apkUrl.isNotBlank()
-    }
-
-    private suspend fun tryFallbackGitHubRelease(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val repos = listOf(
-            Pair("JOKERPADDY", "NEXASTREAM2"),
-            Pair("THWAYNESHOP", "NEXASTREAM2")
-        )
-        for ((owner, repo) in repos) {
-            try {
-                val release = GitHub.Releases.getLatestRelease(owner, repo)
-                val releaseVersion = release.tagName.removePrefix("v").removePrefix("V").trim()
-                if (Version(releaseVersion) > Version(BuildConfig.VERSION_NAME)) {
-                    val apkAsset = release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-                    if (apkAsset != null) {
-                        return@withContext UpdateInfo(
-                            versionCode = BuildConfig.VERSION_CODE + 1,
-                            versionName = releaseVersion,
-                            apkUrl = apkAsset.browserDownloadUrl,
-                            websiteUrl = "https://nexastream-73801.web.app",
-                            changelog = release.body ?: "New release available: v$releaseVersion",
-                            forceUpdate = false,
-                            supportTelegramUrl = "https://t.me/NEXASTREAM2"
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Fallback GitHub release check failed for $owner/$repo: ${e.message}")
-            }
-        }
-        return@withContext null
     }
 
     suspend fun downloadApk(context: Context, downloadUrl: String, onProgress: ((Int) -> Unit)? = null): File = withContext(Dispatchers.IO) {

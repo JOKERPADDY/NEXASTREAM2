@@ -33,9 +33,11 @@ import com.nexastream.app.activities.tools.BypassWebViewActivity
 import com.nexastream.app.databinding.ActivityMainMobileBinding
 import com.nexastream.app.fragments.home.HomeMobileFragment
 import com.nexastream.app.fragments.player.PlayerMobileFragment
+import com.nexastream.app.providers.CyWebProvider
 import com.nexastream.app.providers.FilmyOnlineCcProvider
 import com.nexastream.app.providers.IptvProvider
 import com.nexastream.app.providers.Provider
+import com.nexastream.app.providers.VipindiProvider
 import com.nexastream.app.ui.UpdateAppMobileDialog
 import com.nexastream.app.ui.TelegramPromptDialog
 import com.nexastream.app.utils.AppLanguageManager
@@ -255,7 +257,8 @@ class MainMobileActivity : AppCompatActivity() {
                     MainViewModel.State.InstallingUpdate -> updateAppDialog?.isLoading = true
                     is MainViewModel.State.FailedUpdate -> {
                         updateAppDialog?.isLoading = false
-                        val url = state.apkUrl.takeIf { !it.isNullOrBlank() } ?: "https://github.com/JOKERPADDY/NEXASTREAM2/releases"
+                        val url = state.apkUrl.takeIf { !it.isNullOrBlank() }
+                            ?: "https://nexastream-73801.web.app/download"
                         Toast.makeText(this@MainMobileActivity, "Opening update download link...", Toast.LENGTH_SHORT).show()
                         try {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -388,12 +391,16 @@ class MainMobileActivity : AppCompatActivity() {
         val supportsMovies = Provider.supportsMovies(provider)
         val supportsTvShows = Provider.supportsTvShows(provider)
         val isIptv = provider is IptvProvider
+        val isSingleFeed = provider is VipindiProvider ||
+                provider is CyWebProvider ||
+                provider.name.contains("Vipindi", ignoreCase = true) ||
+                provider.name.contains("CyWeb", ignoreCase = true)
 
         binding.bnvMain.menu.findItem(R.id.search)?.isVisible = true
-        binding.bnvMain.menu.findItem(R.id.short_tv)?.isVisible = true
-        binding.bnvMain.menu.findItem(R.id.movies)?.isVisible = supportsMovies
+        binding.bnvMain.menu.findItem(R.id.short_tv)?.isVisible = !isSingleFeed
+        binding.bnvMain.menu.findItem(R.id.movies)?.isVisible = supportsMovies && !isSingleFeed
         binding.bnvMain.menu.findItem(R.id.tv_shows)?.apply {
-            isVisible = supportsTvShows
+            isVisible = supportsTvShows && !isSingleFeed
             title = if (isIptv) {
                 getString(R.string.main_menu_all_channels)
             } else {
@@ -408,6 +415,9 @@ class MainMobileActivity : AppCompatActivity() {
             supportFragmentManager.findFragmentById(R.id.nav_main_fragment) as? NavHostFragment
         val navController = navHost?.navController ?: return
         when {
+            (currentDestinationId == R.id.short_tv || currentDestinationId == R.id.movies || currentDestinationId == R.id.tv_shows) && isSingleFeed -> {
+                navController.navigate(R.id.home)
+            }
             currentDestinationId == R.id.movies && !supportsMovies -> {
                 navController.navigate(R.id.tv_shows)
             }

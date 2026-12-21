@@ -94,6 +94,20 @@ object CdnLiveTvProvider : Provider {
         }
     }
 
+    /** Returns a displayable channel row immediately and refreshes remote channels off the UI path. */
+    suspend fun getHomeFast(): List<Category> {
+        val now = System.currentTimeMillis()
+        if (cachedChannels.isNotEmpty()) {
+            if (now - lastFetchTime > CACHE_EXPIRY) {
+                scope.launch { refreshCacheSilently() }
+            }
+            return buildHomeCategories(cachedChannels)
+        }
+
+        scope.launch { refreshCacheSilently() }
+        return buildHomeCategories(emptyList())
+    }
+
     private suspend fun buildHomeCategories(channels: List<CDNChannel>): List<Category> {
         val categories = mutableListOf<Category>()
 
@@ -198,24 +212,26 @@ object CdnLiveTvProvider : Provider {
             url = "https://cdnlivetv.tv/${url.removePrefix("/")}"
         }
 
+        val cdnHeaders = mapOf(
+            "Referer" to url,
+            "Origin" to "https://cdnlivetv.tv",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+        )
+
         // If it's already a direct .m3u8 stream, return it with headers
         if (url.endsWith(".m3u8") || url.contains(".m3u8?")) {
             return@withContext Video(
                 source = url,
-                headers = mapOf(
-                    "Referer" to "https://cdnlivetv.tv/",
-                    "Origin" to "https://cdnlivetv.tv",
-                    "User-Agent" to NetworkClient.USER_AGENT
-                )
+                headers = cdnHeaders
             )
         }
 
         try {
             val request = okhttp3.Request.Builder()
                 .url(url)
-                .header("Referer", "https://cdnlivetv.tv/")
+                .header("Referer", url)
                 .header("Origin", "https://cdnlivetv.tv")
-                .header("User-Agent", NetworkClient.USER_AGENT)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
                 .build()
             
             val response = client.newCall(request).execute()
@@ -296,11 +312,7 @@ object CdnLiveTvProvider : Provider {
                     Log.e("CdnLiveTv", "Extracted stream Success: $finalStreamUrl")
                     return@withContext Video(
                         source = finalStreamUrl,
-                        headers = mapOf(
-                            "Referer" to "https://cdnlivetv.tv/",
-                            "Origin" to "https://cdnlivetv.tv",
-                            "User-Agent" to NetworkClient.USER_AGENT
-                        )
+                        headers = cdnHeaders
                     )
                 }
             }
@@ -309,7 +321,7 @@ object CdnLiveTvProvider : Provider {
         } catch (e: Exception) {
             Log.e("CdnLiveTv", "Error extracting stream from $url", e)
         }
-        Video(source = url)
+        Video(source = url, headers = cdnHeaders)
     }
 
     /**

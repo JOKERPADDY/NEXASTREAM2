@@ -21,6 +21,7 @@ import javax.inject.Inject
 import com.nexastream.app.providers.Provider
 import com.nexastream.app.providers.StreamsProvider
 import com.nexastream.app.utils.UserPreferences
+import com.nexastream.app.utils.ParentalControlUtils
 import com.nexastream.app.utils.UserDataCache
 import com.nexastream.app.utils.DownloadQualityFormatter
 import com.nexastream.app.utils.format
@@ -88,7 +89,17 @@ class DetailViewModel @Inject constructor(
                     dbMovie ?: dbTvShow ?: throw e
                 }
 
-                _uiState.value = DetailUiState(show = show, isLoading = false)
+                val filteredShow: Show? = if (show != null && ParentalControlUtils.isParentalControlOrFamilyActive()) {
+                    when (show) {
+                        is Movie -> show.copy(recommendations = ParentalControlUtils.filterShows(show.recommendations))
+                        is TvShow -> show.copy(recommendations = ParentalControlUtils.filterShows(show.recommendations))
+                        else -> show
+                    }
+                } else {
+                    show
+                }
+
+                _uiState.value = DetailUiState(show = filteredShow, isLoading = false)
             } catch (e: Exception) {
                 _uiState.value = DetailUiState(error = e.message ?: "Failed to load details", isLoading = false)
             }
