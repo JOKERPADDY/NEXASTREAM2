@@ -20,6 +20,7 @@ import com.nexastream.app.providers.TmdbProvider
 import com.nexastream.app.providers.NexaHomeProvider
 import com.nexastream.app.providers.MovieBoxProvider
 import com.nexastream.app.providers.AkSportsLiveProvider
+import com.nexastream.app.providers.KingstoneProvider
 import com.nexastream.app.providers.StreamsProvider
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
@@ -124,6 +125,7 @@ object UserPreferences {
                 TmdbProvider(lang)
             }
             providerName == "HOME" -> NexaHomeProvider
+            providerName == KingstoneProvider.name -> KingstoneProvider
             providerName == AkSportsLiveProvider.name || providerName == "AK Sports" || providerName == "AkSports" || providerName == "AK Sports Live" -> AkSportsLiveProvider
             else -> Provider.providers.keys.find { it.name == providerName }
         }

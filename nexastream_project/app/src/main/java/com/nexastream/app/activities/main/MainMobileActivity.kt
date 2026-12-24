@@ -397,7 +397,7 @@ class MainMobileActivity : AppCompatActivity() {
                 provider.name.contains("CyWeb", ignoreCase = true)
 
         binding.bnvMain.menu.findItem(R.id.search)?.isVisible = true
-        binding.bnvMain.menu.findItem(R.id.short_tv)?.isVisible = !isSingleFeed
+        binding.bnvMain.menu.findItem(R.id.short_tv)?.isVisible = false
         binding.bnvMain.menu.findItem(R.id.movies)?.isVisible = supportsMovies && !isSingleFeed
         binding.bnvMain.menu.findItem(R.id.tv_shows)?.apply {
             isVisible = supportsTvShows && !isSingleFeed
