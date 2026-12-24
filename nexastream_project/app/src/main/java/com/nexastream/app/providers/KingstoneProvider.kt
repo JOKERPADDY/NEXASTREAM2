@@ -89,12 +89,22 @@ object KingstoneProvider : Provider {
             )
         }
 
-        fun toAppItem(): AppAdapter.Item? {
-            return if (typs.equals("series", ignoreCase = true)) {
+        fun toAppItem(forcedType: String? = null): AppAdapter.Item? {
+            val typeToUse = forcedType ?: typs
+            return if (typeToUse.equals("series", ignoreCase = true) || isSeriesTitle(title)) {
                 toTvShow()
             } else {
                 toMovie()
             }
+        }
+
+        private fun isSeriesTitle(title: String?): Boolean {
+            if (title.isNullOrBlank()) return false
+            val t = title.lowercase()
+            return t.contains("season") || t.contains("s0") || t.contains("s1") ||
+                    t.contains("s2") || t.contains("s3") || t.contains("ep") ||
+                    t.contains("part") || t.contains("series") || t.contains("cleaning lady") ||
+                    t.contains("polygamist")
         }
     }
 
@@ -165,30 +175,39 @@ object KingstoneProvider : Provider {
         val categories = mutableListOf<Category>()
 
         val latestMovies = runCatching {
-            service.getMovies(page = 1, pageSize = 20, ordering = "-date_uploaded").results?.mapNotNull { it.toAppItem() as? Show }
+            service.getMovies(page = 1, pageSize = 20, typs = "movies", ordering = "-date_uploaded").results?.mapNotNull { it.toMovie() }
+        }.getOrNull().orEmpty()
+
+        val popularSeries = runCatching {
+            service.getMovies(page = 1, pageSize = 20, typs = "series").results?.mapNotNull { it.toTvShow() }
         }.getOrNull().orEmpty()
 
         val trendingMovies = runCatching {
-            service.getMovies(page = 2, pageSize = 20).results?.mapNotNull { it.toAppItem() as? Show }
+            service.getMovies(page = 2, pageSize = 20, typs = "movies").results?.mapNotNull { it.toMovie() }
         }.getOrNull().orEmpty()
 
-        // 1. Creative Hero Banner Carousel
-        val heroItems = if (latestMovies.isNotEmpty()) latestMovies.take(6) else trendingMovies.take(6)
+        // 1. Creative Hero Banner Carousel (combining top Movies & Series)
+        val heroItems = (latestMovies.take(3) + popularSeries.take(3)).shuffled()
         if (heroItems.isNotEmpty()) {
             categories.add(Category("Featured Banner", heroItems))
         }
 
-        // 2. New Releases Category Row
+        // 2. New Releases Category Row (Movies)
         if (latestMovies.isNotEmpty()) {
             categories.add(Category("New Releases", latestMovies))
         }
 
-        // 3. Trending Now Category Row
+        // 3. Popular Series Category Row (TV Shows)
+        if (popularSeries.isNotEmpty()) {
+            categories.add(Category("Popular Series", popularSeries))
+        }
+
+        // 4. Trending Now Category Row (Movies)
         if (trendingMovies.isNotEmpty()) {
             categories.add(Category("Trending Now", trendingMovies))
         }
 
-        // 4. API Genre/Category Rows
+        // 5. API Genre/Category Rows
         runCatching {
             val homeCatResponse = service.getHomeCategories()
             homeCatResponse.results?.forEach { cat ->
