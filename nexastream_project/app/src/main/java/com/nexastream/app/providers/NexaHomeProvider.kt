@@ -470,7 +470,7 @@ object NexaHomeProvider : Provider {
 
     private suspend fun fetchVercelCatalog(name: String): List<Category> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = "https://movie-box-gray-iota.vercel.app/v1/catalog/$name"
+            val url = "https://movie-box-sepia-six.vercel.app/v1/catalog/$name"
             val customDns = object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<java.net.InetAddress> {
                     return try {

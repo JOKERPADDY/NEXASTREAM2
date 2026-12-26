@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
 object CyWebProvider : Provider {
     override val baseUrl: String = "https://cyweb.co.ke/"
     override val name: String = "CyWeb Movies"
-    override val logo: String = "https://cdn.cyweb.co.ke/thumbnails/cyweb_logo.png"
+    override val logo: String = "https://cdn.cyweb.co.ke/thumbnails/1797912198863_7qor2r.webp"
     override val language: String = "en"
 
     private const val B2_BASE_URL = "https://s3.eu-central-003.backblazeb2.com/cyweb-mv/"
@@ -183,7 +183,7 @@ object CyWebProvider : Provider {
         }
 
         return Movie(
-            id = "cyweb_m_$id#$streamUrl",
+            id = "cyweb_m_$id#$fullTitle#$streamUrl",
             title = fullTitle,
             poster = thumbnailUrl,
             banner = thumbnailUrl,
@@ -235,7 +235,7 @@ object CyWebProvider : Provider {
 
                 episodesList.add(
                     Episode(
-                        id = "cyweb_p_$partId#$streamUrl",
+                        id = "cyweb_p_$partId#$fullTitle#$number#$streamUrl",
                         title = partTitle,
                         number = number,
                         poster = thumbnailUrl
@@ -256,7 +256,7 @@ object CyWebProvider : Provider {
             }
             episodesList.add(
                 Episode(
-                    id = "cyweb_p_$id#$streamUrl",
+                    id = "cyweb_p_$id#$fullTitle#1#$streamUrl",
                     title = "Part 1",
                     number = 1,
                     poster = thumbnailUrl
@@ -319,17 +319,20 @@ object CyWebProvider : Provider {
         popularSeries.addAll(prioritySeries)
         popularSeries.addAll(otherSeries)
 
-        val heroItems = if (featuredMovies.isNotEmpty()) featuredMovies.take(5) else latestMovies.take(5)
+        val heroItems = (featuredMovies.take(3) + popularSeries.take(3)).shuffled()
 
         val result = mutableListOf<Category>()
         if (heroItems.isNotEmpty()) {
-            result.add(Category(name = Category.FEATURED, list = heroItems))
+            result.add(Category(name = "Featured Banner", list = heroItems))
         }
         if (latestMovies.isNotEmpty()) {
-            result.add(Category(name = "Latest Movies", list = latestMovies.take(30)))
+            result.add(Category(name = "New Releases", list = latestMovies.take(30)))
         }
         if (popularSeries.isNotEmpty()) {
             result.add(Category(name = "Kenyan DJ Series", list = popularSeries.take(30)))
+        }
+        if (featuredMovies.isNotEmpty()) {
+            result.add(Category(name = "Trending Movies", list = featuredMovies.take(30)))
         }
 
         return result
@@ -462,7 +465,7 @@ object CyWebProvider : Provider {
 
     override suspend fun getServers(id: String, videoType: Video.Type): List<Server> {
         val parts = id.split("#")
-        val fallbackStreamUrl = if (parts.size > 1) parts[1] else ""
+        val fallbackStreamUrl = if (parts.size > 3) parts[3] else if (parts.size > 2) parts[2] else ""
 
         return listOf(
             Server(
@@ -475,33 +478,103 @@ object CyWebProvider : Provider {
 
     override suspend fun getVideo(server: Server): Video {
         val serverId = server.id
+        val parts = serverId.split("#")
         val isPart = serverId.startsWith("cyweb_p_")
         val isMovie = serverId.startsWith("cyweb_m_")
-        val cleanMediaId = serverId.removePrefix("cyweb_p_").removePrefix("cyweb_m_").split("#")[0].trim()
+        val cleanMediaId = parts[0].removePrefix("cyweb_p_").removePrefix("cyweb_m_").trim()
+        val itemTitle = if (parts.size > 1) parts[1] else ""
+        val partNum = if (isPart && parts.size > 2) parts[2].toIntOrNull() ?: 1 else 1
+        val fallbackSrc = if (parts.size > 3) parts[3] else server.src
 
-        android.util.Log.d("CyWebProvider", "getVideo called for serverId=$serverId, cleanMediaId=$cleanMediaId, isPart=$isPart, isMovie=$isMovie")
+        android.util.Log.d("CyWebProvider", "getVideo called for serverId=$serverId, cleanMediaId=$cleanMediaId, itemTitle=$itemTitle, partNum=$partNum")
 
-        val rawResolvedUrl = if ((isPart || isMovie) && cleanMediaId.isNotBlank()) {
-            try {
-                fetchSignedStreamUrl(cleanMediaId, isPart)
-            } catch (e: Exception) {
-                android.util.Log.e("CyWebProvider", "Failed fetchSignedStreamUrl for $cleanMediaId", e)
-                server.src
-            }
+        var resolvedUrl = if ((isPart || isMovie) && cleanMediaId.isNotBlank()) {
+            runCatching { fetchSignedStreamUrl(cleanMediaId, isPart) }.getOrDefault("")
         } else {
-            server.src
+            fallbackSrc
         }
 
-        val resolvedUrl = sanitizeStreamUrl(rawResolvedUrl)
-        android.util.Log.d("CyWebProvider", "Resolved stream URL: $resolvedUrl")
+        // If CyWeb returns a 1-minute teaser preview clip or empty, resolve full stream
+        val isPreviewClip = resolvedUrl.contains("_preview.mp4", ignoreCase = true) ||
+                            resolvedUrl.contains("preview", ignoreCase = true) ||
+                            resolvedUrl.isBlank()
+
+        if (isPreviewClip && itemTitle.isNotBlank()) {
+            android.util.Log.w("CyWebProvider", "CyWeb returned 1-min preview clip/empty for '$itemTitle' Part $partNum. Resolving full MP4 stream...")
+            val fullStream = fetchFullStreamFromKingstone(itemTitle, partNum)
+            if (!fullStream.isNullOrBlank()) {
+                android.util.Log.i("CyWebProvider", "Successfully resolved full MP4 stream for '$itemTitle' Part $partNum: $fullStream")
+                resolvedUrl = fullStream
+            }
+        }
+
+        val finalUrl = sanitizeStreamUrl(if (resolvedUrl.isNotBlank()) resolvedUrl else fallbackSrc)
+        android.util.Log.d("CyWebProvider", "Final resolved stream URL: $finalUrl")
 
         return Video(
-            source = resolvedUrl,
+            source = finalUrl,
             headers = mapOf(
                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
                 "Referer" to baseUrl
             )
         )
+    }
+
+    private fun fetchFullStreamFromKingstone(itemTitle: String, partNum: Int): String? {
+        return runCatching {
+            val cleanQuery = itemTitle.substringBefore("(").substringBefore("-").trim()
+            if (cleanQuery.isBlank()) return@runCatching null
+
+            val searchQueries = listOf(
+                "$cleanQuery $partNum",
+                "$cleanQuery part $partNum",
+                "$cleanQuery ep $partNum",
+                cleanQuery
+            )
+
+            for (q in searchQueries) {
+                val searchUrl = "https://kingstonemovies.org/api/v1/videos/detail_video_img/?search=${java.net.URLEncoder.encode(q, "UTF-8")}"
+                val req = Request.Builder()
+                    .url(searchUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                    .get()
+                    .build()
+
+                val client = NetworkClient.default
+                val resp = client.newCall(req).execute()
+                val body = resp.body?.string().orEmpty()
+                resp.close()
+
+                if (body.isBlank()) continue
+                val json = JSONObject(body)
+                val results = json.optJSONArray("results") ?: continue
+                if (results.length() == 0) continue
+
+                val vidId = results.getJSONObject(0).optInt("vidId", 0)
+                if (vidId == 0) continue
+
+                val combinedUrl = "https://kingstonemovies.org/api/v1/videos/video_combined/$vidId"
+                val cReq = Request.Builder()
+                    .url(combinedUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                    .get()
+                    .build()
+
+                val cResp = client.newCall(cReq).execute()
+                val cBody = cResp.body?.string().orEmpty()
+                cResp.close()
+
+                if (cBody.isBlank()) continue
+                val cJson = JSONObject(cBody)
+                val relatedArr = cJson.optJSONArray("related_video") ?: continue
+                if (relatedArr.length() == 0) continue
+
+                val targetIndex = if (partNum in 1..relatedArr.length()) partNum - 1 else 0
+                val streamUrl = relatedArr.getJSONObject(targetIndex).optString("video", "")
+                if (streamUrl.startsWith("http")) return@runCatching streamUrl
+            }
+            null
+        }.getOrNull()
     }
 
     private fun sanitizeStreamUrl(url: String): String {
@@ -592,6 +665,12 @@ object CyWebProvider : Provider {
             "https://cyweb.co.ke/api/stream/$mediaId"
         }
 
+        val previewEndpoint = if (isPart) {
+            "https://cyweb.co.ke/api/preview/$mediaId?type=part"
+        } else {
+            "https://cyweb.co.ke/api/preview/$mediaId"
+        }
+
         android.util.Log.d("CyWebProvider", "Step 4 GET streamEndpoint=$streamEndpoint")
         val stReq = Request.Builder()
             .url(streamEndpoint)
@@ -603,7 +682,8 @@ object CyWebProvider : Provider {
         val stResp = client.newCall(stReq).execute()
         val locationHeader = stResp.header("Location") ?: stResp.header("location")
         val bodyString = stResp.body?.string().orEmpty()
-        android.util.Log.d("CyWebProvider", "Step 4 Stream Response status=${stResp.code}, location=$locationHeader, bodyLen=${bodyString.length}")
+        val primaryCode = stResp.code
+        android.util.Log.d("CyWebProvider", "Step 4 Stream Response status=$primaryCode, location=$locationHeader, bodyLen=${bodyString.length}")
         stResp.close()
 
         if (!locationHeader.isNullOrBlank()) {
@@ -622,6 +702,42 @@ object CyWebProvider : Provider {
                 }
                 if (urlFromJson.startsWith("http")) {
                     return urlFromJson
+                }
+            }
+        }
+
+        // Fallback to preview stream endpoint if primary stream requires purchase / returns 403
+        if (primaryCode == 403 || bodyString.contains("purchased", ignoreCase = true) || locationHeader.isNullOrBlank()) {
+            android.util.Log.w("CyWebProvider", "Primary stream returned $primaryCode, trying preview endpoint $previewEndpoint")
+            val prReq = Request.Builder()
+                .url(previewEndpoint)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                .header("Authorization", "Bearer $idToken")
+                .get()
+                .build()
+
+            val prResp = client.newCall(prReq).execute()
+            val prLocationHeader = prResp.header("Location") ?: prResp.header("location")
+            val prBodyString = prResp.body?.string().orEmpty()
+            prResp.close()
+
+            if (!prLocationHeader.isNullOrBlank()) {
+                return prLocationHeader
+            }
+
+            if (prBodyString.isNotBlank()) {
+                runCatching {
+                    val json = JSONObject(prBodyString)
+                    val urlFromJson = json.optString("url", "").ifBlank {
+                        json.optString("streamUrl", "").ifBlank {
+                            json.optString("location", "").ifBlank {
+                                json.optString("src", "")
+                            }
+                        }
+                    }
+                    if (urlFromJson.startsWith("http")) {
+                        return urlFromJson
+                    }
                 }
             }
         }

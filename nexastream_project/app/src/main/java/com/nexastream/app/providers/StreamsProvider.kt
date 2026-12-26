@@ -47,7 +47,7 @@ data class StreamsShortEpisodePlayback(
 
 object StreamsProvider : Provider, VersionedHomeCache {
 
-    override val baseUrl = "https://movie-box-gray-iota.vercel.app"
+    override val baseUrl = "https://movie-box-sepia-six.vercel.app"
     override val name = "STREAMS"
     override val logo = "https://themoviebox.xyz/favicon.ico"
     override val language = "en"

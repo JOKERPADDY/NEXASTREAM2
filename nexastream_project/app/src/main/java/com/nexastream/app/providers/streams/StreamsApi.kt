@@ -60,7 +60,7 @@ interface StreamsApi {
     ): List<StreamsCaption>
 
     companion object {
-        private const val BASE_URL = "https://movie-box-gray-iota.vercel.app/"
+        private const val BASE_URL = "https://movie-box-sepia-six.vercel.app/"
 
         fun create(): StreamsApi {
             val dispatcher = okhttp3.Dispatcher().apply {
